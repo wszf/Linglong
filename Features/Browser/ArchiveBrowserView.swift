@@ -8,6 +8,7 @@ struct ArchiveBrowserView: View {
     @Bindable var session: ArchiveSession
     @Environment(\.openWindow) private var openWindow
     @State private var isDropTargeted = false
+    @State private var isShowingCreateSheet = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -128,12 +129,38 @@ struct ArchiveBrowserView: View {
                 .help("仅解压选中的文件或目录")
 
                 Button {
+                    isShowingCreateSheet = true
+                } label: {
+                    Label("新建", systemImage: "plus.rectangle.on.folder")
+                }
+                .disabled(session.engine == nil)
+                .help("创建新的 ZIP 或 7z 压缩包")
+
+                Button {
                     session.reload()
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }
                 .disabled(session.archiveURL == nil || session.isLoading)
                 .help("重新读取当前压缩包")
+            }
+        }
+        .sheet(isPresented: $isShowingCreateSheet) {
+            if let engine = session.engine {
+                CreateArchiveSheet(
+                    engine: engine,
+                    onDismiss: {
+                        isShowingCreateSheet = false
+                    },
+                    onCreated: { createdURL, shouldOpen in
+                        isShowingCreateSheet = false
+                        if shouldOpen {
+                            appState.openArchive(url: createdURL, preferredSessionID: session.id, openWindow: { id in
+                                openWindow(id: "archive", value: id)
+                            })
+                        }
+                    }
+                )
             }
         }
         .sheet(isPresented: Binding(
@@ -313,13 +340,23 @@ struct ArchiveBrowserView: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
 
-            Button {
-                openPanelAndLoad()
-            } label: {
-                Label("打开压缩包…", systemImage: "folder")
+            HStack(spacing: 12) {
+                Button {
+                    openPanelAndLoad()
+                } label: {
+                    Label("打开压缩包…", systemImage: "folder")
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+
+                Button {
+                    isShowingCreateSheet = true
+                } label: {
+                    Label("新建压缩包…", systemImage: "plus.rectangle.on.folder")
+                }
+                .controlSize(.large)
+                .disabled(session.engine == nil)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
 
             if !recentURLs.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {

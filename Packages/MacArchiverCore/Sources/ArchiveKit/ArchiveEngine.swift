@@ -13,6 +13,10 @@ public protocol ArchiveEngine: Sendable {
         conflictHandler: ConflictHandler?,
         progress: ArchiveProgressHandler?
     ) async throws -> ExtractResult
+    func create(
+        request: CreateArchiveRequest,
+        progress: ArchiveProgressHandler?
+    ) async throws -> URL
 }
 
 public struct SevenZipEngine: ArchiveEngine, Sendable {
