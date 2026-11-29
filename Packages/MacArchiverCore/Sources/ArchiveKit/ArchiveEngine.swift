@@ -6,15 +6,26 @@ public typealias ArchiveProgressHandler = @Sendable (ArchiveJobProgress) -> Void
 
 public protocol ArchiveEngine: Sendable {
     var engineInfo: SevenZipEngineInfo { get }
+
+    func list(url: URL, password: String?) async throws -> ArchiveListing
 }
 
 public struct SevenZipEngine: ArchiveEngine, Sendable {
     public let engineInfo: SevenZipEngineInfo
     public let runner: ProcessRunner
+    let listParser: TechnicalListParser
+    let errorMapper: SevenZipErrorMapper
 
-    public init(engineInfo: SevenZipEngineInfo, runner: ProcessRunner = ProcessRunner()) {
+    public init(
+        engineInfo: SevenZipEngineInfo,
+        runner: ProcessRunner = ProcessRunner(),
+        listParser: TechnicalListParser = TechnicalListParser(),
+        errorMapper: SevenZipErrorMapper = SevenZipErrorMapper()
+    ) {
         self.engineInfo = engineInfo
         self.runner = runner
+        self.listParser = listParser
+        self.errorMapper = errorMapper
     }
 
     public init(customExecutableURL: URL? = nil, bundle: Bundle = .main) throws {

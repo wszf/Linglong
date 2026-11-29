@@ -1,64 +1,37 @@
 import SwiftUI
+import AppKit
 
 struct MainWindowView: View {
     let appState: AppState
-    @Environment(\.openWindow) private var openWindow
+    let sessionID: UUID
 
     var body: some View {
-        VStack(spacing: 18) {
-            Spacer()
+        let session = appState.session(for: sessionID)
+        ArchiveBrowserView(appState: appState, session: session)
+            .background(WindowAccessor { window in
+                appState.registerWindow(window, for: sessionID)
+            })
+    }
+}
 
-            Image(systemName: "archivebox")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(.secondary)
+private struct WindowAccessor: NSViewRepresentable {
+    let onWindowAvailable: (NSWindow) -> Void
 
-            Text("MacArchiver")
-                .font(.title.bold())
-
-            Text("原生 macOS 压缩包管理器")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            engineStatusBadge
-
-            Spacer()
-
-            HStack {
-                Spacer()
-                Button("关于与 7-Zip 许可") {
-                    openWindow(id: "about")
-                }
-                .buttonStyle(.link)
-                .font(.caption)
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { [weak view] in
+            if let window = view?.window {
+                onWindowAvailable(window)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
         }
-        .frame(minWidth: 680, minHeight: 440)
+        return view
     }
 
-    @ViewBuilder
-    private var engineStatusBadge: some View {
-        switch appState.engineStatus {
-        case .ready(let info):
-            VStack(spacing: 4) {
-                Label("官方 7zz 引擎就绪（含 RAR5 解码器）", systemImage: "checkmark.seal.fill")
-                    .foregroundStyle(.green)
-                    .font(.callout.weight(.medium))
-                Text(info.versionBanner)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async { [weak nsView] in
+            if let window = nsView?.window {
+                onWindowAvailable(window)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-        case .unavailable(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-                .font(.callout)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 }
