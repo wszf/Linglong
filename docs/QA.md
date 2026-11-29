@@ -1,0 +1,99 @@
+# MacArchiver 手动验收清单（QA）
+
+按 `PLAN.md` §6.3 与 §8 整理，适用于构建完成后在 macOS 上逐项人工核验。
+
+## 0. 准备与刷新 LaunchServices
+
+```bash
+# 构建并运行全部自动测试
+Scripts/test.sh
+
+# 刷新 LaunchServices 注册（使 Finder 识别 MacArchiver 的文档类型）
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \
+  build/DerivedData/Build/Products/Debug/MacArchiver.app
+```
+
+> 若双击 `.zip` / `.tar.gz` 等格式时系统仍默认使用「归档实用工具」，请在 Finder 中右键该类型文件 → **显示简介** → **打开方式** → 选择 **MacArchiver** → 点击 **全部更改…**。
+
+---
+
+## 1. Finder 双击与打开方式（C8）
+
+在应用**未启动（冷启动）**与**已运行（热启动）**两种状态下，分别验证双击或右键「打开方式 → MacArchiver」：
+
+- [ ] `.zip`（例如 `Tests/Fixtures/sample.zip`）
+- [ ] `.rar` — RAR4（`Tests/Fixtures/sample_rar4.rar`）
+- [ ] `.rar` — 真实压缩 RAR5（`Tests/Fixtures/sample_rar5_compressed.rar`）
+- [ ] `.7z`（`Tests/Fixtures/sample.7z`）
+- [ ] `.tar`（`Tests/Fixtures/sample.tar`）
+- [ ] `.gz`（`Tests/Fixtures/sample.txt.gz`）
+- [ ] `.bz2`（`Tests/Fixtures/sample.txt.bz2`）
+- [ ] `.xz`（`Tests/Fixtures/sample.txt.xz`）
+- [ ] `.tar.gz`（`Tests/Fixtures/sample.tar.gz`）— 应直接显示内层文件（`hello.txt`、`docs/`），而非单个 `.tar`
+- [ ] `.tgz`（`Tests/Fixtures/renamed_archive.tgz`）— 应直接显示内层文件
+- [ ] `.tar.bz2`（`Tests/Fixtures/sample.tar.bz2`）— 应直接显示内层文件
+- [ ] `.tbz2`（将 `sample.tar.bz2` 拷贝改名为 `.tbz2` 测试）— 应直接显示内层文件
+- [ ] `.tar.xz`（`Tests/Fixtures/sample.tar.xz`）— 应直接显示内层文件
+- [ ] `.txz`（将 `sample.tar.xz` 拷贝改名为 `.txz` 测试）— 应直接显示内层文件
+- [ ] 重复双击已打开的同一压缩包：应将已有窗口前置，**不重复新建窗口**
+- [ ] 冷启动双击压缩包：只打开**一个**窗口（不出现额外空窗口）
+
+---
+
+## 2. 浏览与多列信息（C2）
+
+- [ ] 左侧目录树可展开/折叠并切换右侧列表；路径面包屑与返回上级按钮正常
+- [ ] 右侧列表显示：名称（含加密锁标）、原始大小、压缩后大小、修改时间，支持列排序与多选
+- [ ] 固实 7z（`sample.7z`）后续条目的「压缩后大小」显示为 `—`，而非 `0 B`
+- [ ] 键盘导航：Enter 进入目录、Backspace / `⌘↑` 返回上级
+
+---
+
+## 3. 解压全部 / 选中、进度与取消（C3）
+
+- [ ] 解压全部到指定目录，文件内容一致，勾选「完成后在 Finder 中显示」正常打开
+- [ ] 解压选中项（如 `docs/sub/notes.txt`）：在目标目录保留包内相对路径（`目标/docs/sub/notes.txt`）
+- [ ] 解压 `.tar.gz` / `.tar.bz2` / `.tar.xz`：解出内层文件而非 `.tar`；进度条显示不确定态而不卡在 0%
+- [ ] 覆盖策略四种模式（询问 / 跳过已有文件 / 全部替换 / 自动改名）行为一致
+- [ ] 解压大包中途点取消：立即中止 `7zz`，用户目标目录不留残缺文件
+- [ ] 尝试解压恶意夹具（`Tests/Fixtures/malicious_*.zip` / `.tar`）：明确报错拦截，目标目录保持干净
+
+---
+
+## 4. 拖放（C4）
+
+- [ ] 拖入打开：把单个或多个压缩包拖入空窗口或已有窗口均可打开（同 URL 不重复开窗）
+- [ ] 拖出解压：从子目录（如 `docs/sub/notes.txt`）拖到桌面，文件直接落在桌面（`~/Desktop/notes.txt`），不出现多余的 `~/Desktop/docs/sub/` 层级
+- [ ] 拖出目录（如 `docs`）到桌面：整棵子树正确落在 `~/Desktop/docs`
+
+---
+
+## 5. 创建压缩包（C5）
+
+- [ ] 新建 `.zip` 与 `.7z`（不同压缩级别），勾选「创建完成后打开新压缩包」可正常浏览
+- [ ] 带密码 7z（勾选加密文件名 `-mhe=on`）与带密码 ZIP（AES-256）创建成功
+- [ ] 覆盖已存在的 `.zip` / `.7z`：打开新包后仅含新文件，旧条目不残留
+- [ ] 添加不同目录下同名文件（如 `dirA/a.txt` 与 `dirB/a.txt`）：明确提示跨目录重名错误
+
+---
+
+## 6. 带密码压缩包（C6）
+
+- [ ] 打开 `encrypted_headers.7z`：自动弹出密码框；错密码给出「密码错误」重试提示；正确密码（`secret123`）可浏览且后续解压复用内存缓存密码
+- [ ] 解压 `encrypted_zip_aes.zip`：弹出密码框；点取消正常中止；错密码可重试；正确密码解压成功
+- [ ] 关闭窗口后重新打开同一加密包：需重新输入密码（确认未写入磁盘或钥匙串）
+
+---
+
+## 7. 完整性测试（C7）
+
+- [ ] 测试 `sample.zip`、`sample.7z`、`sample_rar5_compressed.rar`、`sample.tar.gz`：显示「完整性测试通过」
+- [ ] 测试 `corrupted_truncated.7z`、`corrupted_truncated.zip`：显示失败并给出错误信息
+- [ ] 测试 `corrupted_inner_tar.tar.gz`：显示已校验内层 TAR 且检出 `large.bin` 错误
+
+---
+
+## 8. 进程与许可证合规检查
+
+- [ ] 全部窗口关闭或退出应用后，运行 `pgrep -fl MacArchiver.*7zz` 无残留 `7zz` 子进程
+- [ ] 菜单「MacArchiver → 关于 MacArchiver」展示官方 7-Zip 的 LGPL-2.1-or-later + BSD-3-Clause + unRAR 许可声明及 `7zip-License.txt` 原文

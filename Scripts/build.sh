@@ -58,5 +58,6 @@ fi
 
 codesign --verify --strict "$HELPER_PATH"
 codesign --verify --strict "$APP_PATH"
+plutil -lint "$APP_PATH/Contents/Info.plist"
 
 echo "Build succeeded: $APP_PATH"

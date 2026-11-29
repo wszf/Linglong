@@ -28,6 +28,21 @@ Scripts/test.sh
 open build/DerivedData/Build/Products/Debug/MacArchiver.app
 ```
 
+## Finder 集成与设为默认打开方式
+
+应用在 `App/Info.plist` 中以 `CFBundleTypeRole = Viewer`、`LSHandlerRank = Alternate` 注册了 ZIP、RAR、7z、TAR、GZ、BZ2、XZ 及 `.tar.gz` / `.tgz` / `.tar.bz2` / `.tbz` / `.tbz2` / `.tar.xz` / `.txz`（并导入 macOS 14 兼容的 `UTImportedTypeDeclarations`）。
+
+若构建后 Finder 尚未刷新，可执行：
+
+```bash
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \
+  build/DerivedData/Build/Products/Debug/MacArchiver.app
+```
+
+如需将某类压缩包设为默认由 MacArchiver 双击打开（覆盖系统「归档实用工具」），请在 Finder 中选中该类型文件 → **显示简介（⌘I）** → **打开方式** → 选择 **MacArchiver** → 点击 **全部更改…**。
+
+手动验收清单见 [docs/QA.md](docs/QA.md)。
+
 ## 已知限制（v1）
 
 - 仅支持 Apple Silicon（`arm64`）、macOS 14.0 及以上系统。
