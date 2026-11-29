@@ -18,6 +18,7 @@ final class ArchiveSession: Identifiable {
     let id: UUID
     let engine: SevenZipEngine?
     let extractVM = ExtractViewModel()
+    let passwordPrompt = PasswordPromptController()
 
     private(set) var archiveURL: URL?
     private(set) var listing: ArchiveListing?
@@ -32,7 +33,7 @@ final class ArchiveSession: Identifiable {
     private(set) var dragOutStatusText: String?
     private(set) var errorMessage: String?
 
-    /// Hook used in C6 to prompt for password during encrypted drag-out; defaults to nil in C4.
+    /// Prompt hook for encrypted drag-out (C6).
     var requestPasswordForDragOut: ((_ entryPath: String?, _ wasWrongPassword: Bool) async -> String?)?
 
     private var activeDragOutCount = 0
@@ -41,6 +42,18 @@ final class ArchiveSession: Identifiable {
     init(id: UUID = UUID(), engine: SevenZipEngine?) {
         self.id = id
         self.engine = engine
+        self.requestPasswordForDragOut = { [weak self] entryPath, wasWrong in
+            guard let self, let url = self.archiveURL else { return nil }
+            let message = wasWrong
+                ? "密码错误，请重新输入密码以拖出文件。"
+                : "该文件受密码保护，请输入密码以拖出解压。"
+            return await self.passwordPrompt.requestPassword(
+                archiveName: url.lastPathComponent,
+                entryPath: entryPath,
+                isRetry: wasWrong,
+                message: message
+            )
+        }
     }
 
     var windowTitle: String {
@@ -110,6 +123,9 @@ final class ArchiveSession: Identifiable {
         let standardized = url.standardizedFileURL
         activeTask?.cancel()
 
+        if archiveURL != standardized {
+            cachedPassword = nil
+        }
         self.archiveURL = standardized
         self.errorMessage = nil
         self.isLoading = true
@@ -124,29 +140,53 @@ final class ArchiveSession: Identifiable {
             return
         }
 
+        let initialPassword = password ?? cachedPassword
         activeTask = Task { [weak self] in
+            guard let self else { return }
             do {
-                let result = try await engine.list(url: standardized, password: password)
+                let (result, usedPassword) = try await engine.listWithPasswordRetry(
+                    url: standardized,
+                    initialPassword: initialPassword,
+                    passwordProvider: { [weak self] ctx in
+                        guard let self else { return nil }
+                        return await self.passwordPrompt.requestPassword(context: ctx)
+                    }
+                )
                 guard !Task.isCancelled else { return }
-                self?.listing = result
-                self?.isLoading = false
-                self?.errorMessage = nil
+                self.listing = result
+                if let usedPassword {
+                    self.cachedPassword = usedPassword
+                }
+                self.isLoading = false
+                self.errorMessage = nil
             } catch is CancellationError {
-                self?.isLoading = false
+                self.isLoading = false
             } catch ArchiveError.cancelled {
-                self?.isLoading = false
+                // User cancelled encrypted-header password prompt -> show placeholder with "输入密码解锁" button
+                self.isLoading = false
+                if self.listing == nil {
+                    self.listing = ArchiveListing.passwordRequired(
+                        archiveURL: standardized,
+                        format: ArchiveFormat.detect(from: standardized)
+                    )
+                }
             } catch {
                 guard !Task.isCancelled else { return }
-                self?.listing = nil
-                self?.isLoading = false
-                self?.errorMessage = error.localizedDescription
+                self.listing = nil
+                self.isLoading = false
+                self.errorMessage = error.localizedDescription
             }
         }
     }
 
+    func unlockEncryptedArchive() {
+        guard let archiveURL else { return }
+        open(url: archiveURL, password: nil)
+    }
+
     func reload() {
         guard let archiveURL else { return }
-        open(url: archiveURL)
+        open(url: archiveURL, password: cachedPassword)
     }
 
     func navigateTo(directoryPath: String) {
@@ -188,6 +228,7 @@ final class ArchiveSession: Identifiable {
         activeTask?.cancel()
         activeTask = nil
         extractVM.cancelExtraction()
+        passwordPrompt.cancel()
         cachedPassword = nil
     }
 }

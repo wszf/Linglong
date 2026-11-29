@@ -70,7 +70,8 @@ final class ExtractViewModel {
         listing: ArchiveListing,
         selectedPaths: Set<String>?,
         password: String?,
-        onPasswordError: ((ArchiveError) -> Void)? = nil
+        passwordProvider: @escaping PasswordProvider,
+        onPasswordUpdated: (@MainActor (String?) -> Void)? = nil
     ) {
         UserDefaults.standard.set(destinationURL.path, forKey: Self.lastDestinationKey)
         isPresentingOptions = false
@@ -95,7 +96,7 @@ final class ExtractViewModel {
         extractTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let result = try await engine.extract(
+                let outcome = try await engine.extractWithPasswordRetry(
                     request: request,
                     conflictHandler: { [weak self] conflict in
                         guard let self else {
@@ -107,30 +108,22 @@ final class ExtractViewModel {
                         Task { @MainActor [weak self] in
                             self?.progress = update
                         }
-                    }
+                    },
+                    passwordProvider: passwordProvider
                 )
                 guard !Task.isCancelled else { return }
                 self.isExtracting = false
-                self.lastResult = result
+                self.lastResult = outcome.result
+                if let usedPassword = outcome.lastSuccessfulPassword {
+                    onPasswordUpdated?(usedPassword)
+                }
                 if shouldReveal {
-                    NSWorkspace.shared.activateFileViewerSelecting([result.destinationURL])
+                    NSWorkspace.shared.activateFileViewerSelecting([outcome.result.destinationURL])
                 }
             } catch is CancellationError {
                 self.isExtracting = false
             } catch ArchiveError.cancelled {
                 self.isExtracting = false
-            } catch let archiveError as ArchiveError {
-                self.isExtracting = false
-                switch archiveError {
-                case .passwordRequired, .wrongPassword:
-                    if let onPasswordError {
-                        onPasswordError(archiveError)
-                    } else {
-                        self.lastError = archiveError.localizedDescription
-                    }
-                default:
-                    self.lastError = archiveError.localizedDescription
-                }
             } catch {
                 self.isExtracting = false
                 self.lastError = error.localizedDescription

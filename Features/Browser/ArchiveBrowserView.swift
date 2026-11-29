@@ -178,7 +178,13 @@ struct ArchiveBrowserView: View {
                             archiveURL: archiveURL,
                             listing: listing,
                             selectedPaths: session.selectedEntryPaths,
-                            password: session.cachedPassword
+                            password: session.cachedPassword,
+                            passwordProvider: { ctx in
+                                await session.passwordPrompt.requestPassword(context: ctx)
+                            },
+                            onPasswordUpdated: { newPassword in
+                                session.cachedPassword = newPassword
+                            }
                         )
                     }
                 )
@@ -193,6 +199,19 @@ struct ArchiveBrowserView: View {
                 archiveName: session.archiveURL?.lastPathComponent ?? ""
             )
             .interactiveDismissDisabled(true)
+            // Allow password sheet to present cleanly over extraction progress when an encrypted entry needs a password!
+            .sheet(isPresented: Binding(
+                get: { session.passwordPrompt.isPresenting },
+                set: { if !$0 { session.passwordPrompt.cancel() } }
+            )) {
+                PasswordSheet(controller: session.passwordPrompt)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { !session.extractVM.isExtracting && session.passwordPrompt.isPresenting },
+            set: { if !$0 { session.passwordPrompt.cancel() } }
+        )) {
+            PasswordSheet(controller: session.passwordPrompt)
         }
         .alert("解压失败", isPresented: Binding(
             get: { session.extractVM.lastError != nil },
@@ -303,7 +322,6 @@ struct ArchiveBrowserView: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    /// Per PLAN.md §4.1 & §5 C2: encrypted header archive shows placeholder without password popup in C2 (C6 connects the password sheet).
     private func encryptedHeaderPlaceholder(url: URL) -> some View {
         VStack(spacing: 14) {
             Image(systemName: "lock.doc")
@@ -311,12 +329,18 @@ struct ArchiveBrowserView: View {
                 .foregroundStyle(.orange)
             Text("需要密码才能浏览")
                 .font(.title2.bold())
-            Text("「\(url.lastPathComponent)」启用了文件名/文件头加密，无法在无密码状态下列出内部文件。")
+            Text("「\(url.lastPathComponent)」启用了文件名/文件头加密，请输入密码以解锁浏览与解压。")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 440)
-            Button("打开其他压缩包…") {
-                openPanelAndLoad()
+            HStack(spacing: 12) {
+                Button("输入密码解锁…") {
+                    session.unlockEncryptedArchive()
+                }
+                .buttonStyle(.borderedProminent)
+                Button("打开其他压缩包…") {
+                    openPanelAndLoad()
+                }
             }
         }
         .padding(24)
