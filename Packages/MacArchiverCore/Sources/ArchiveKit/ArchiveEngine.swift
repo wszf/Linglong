@@ -8,6 +8,11 @@ public protocol ArchiveEngine: Sendable {
     var engineInfo: SevenZipEngineInfo { get }
 
     func list(url: URL, password: String?) async throws -> ArchiveListing
+    func extract(
+        request: ExtractRequest,
+        conflictHandler: ConflictHandler?,
+        progress: ArchiveProgressHandler?
+    ) async throws -> ExtractResult
 }
 
 public struct SevenZipEngine: ArchiveEngine, Sendable {

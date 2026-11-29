@@ -14,3 +14,8 @@
 | `sample_rar4.rar` | RAR4 | 来自 [libarchive](https://github.com/libarchive/libarchive) 官方测试套件 `libarchive/test/test_read_format_rar.rar.uu`，BSD-2-Clause 许可 | RAR4 列表（含目录与安全相对符号链接） |
 | `encrypted_headers.7z` | 7z（`-mhe=on` 加密头） | 本地使用官方 `7zz 26.05` 合成 | 加密头占位态（C2）与密码浏览/解压（C6）；密码见测试源码常量 |
 | `encrypted_zip_aes.zip` | ZIP（AES-256） | 本地使用官方 `7zz 26.05` 合成 | 带密码 ZIP 浏览与解压（C6）；密码见测试源码常量 |
+| `malicious_zip_slip.zip` | ZIP（`../../evil.txt`） | 本地 Python `zipfile` 合成 | Zip-Slip 路径穿越预检拦截测试（C3） |
+| `malicious_abs_path.tar` | TAR（`/tmp/macarchiver_evil_abs.txt`） | 本地 Python `tarfile` 合成 | 绝对路径预检拦截测试（C3） |
+| `malicious_symlink_escape.tar` | TAR（`badlink -> ../../../etc/passwd`） | 本地 Python `tarfile` 合成 | 单条越界符号链接拦截测试（C3） |
+| `malicious_two_stage_symlink.tar` | TAR（`Sub -> /tmp` + `sub/authorized_keys`） | 本地 Python `tarfile` 合成 | 两段式符号链接穿越 + APFS 大小写不敏感碰撞拦截测试（C3） |
+| `malicious_hardlink_escape.tar` | TAR（`escape_hl -> ../../etc/hosts`） | 本地 Python `tarfile` 合成 | 硬链接路径逃逸拦截测试（C3） |

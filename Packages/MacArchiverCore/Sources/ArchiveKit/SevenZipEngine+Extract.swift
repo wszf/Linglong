@@ -1,0 +1,327 @@
+import Foundation
+import Domain
+import EngineHost
+
+public struct ExtractRequest: Sendable {
+    public let archiveURL: URL
+    public let listing: ArchiveListing?
+    /// Nil = extract all entries. Non-nil = extract only selected paths (preserving archive-internal relative hierarchy).
+    public let selectedEntryPaths: Set<String>?
+    public let destinationURL: URL
+    public let overwritePolicy: OverwritePolicy
+    public let password: String?
+
+    public init(
+        archiveURL: URL,
+        listing: ArchiveListing? = nil,
+        selectedEntryPaths: Set<String>? = nil,
+        destinationURL: URL,
+        overwritePolicy: OverwritePolicy = .ask,
+        password: String? = nil
+    ) {
+        self.archiveURL = archiveURL
+        self.listing = listing
+        self.selectedEntryPaths = selectedEntryPaths
+        self.destinationURL = destinationURL
+        self.overwritePolicy = overwritePolicy
+        self.password = password
+    }
+}
+
+extension SevenZipEngine {
+    public func extract(
+        request: ExtractRequest,
+        conflictHandler: ConflictHandler? = nil,
+        progress: ArchiveProgressHandler? = nil
+    ) async throws -> ExtractResult {
+        try Task.checkCancellation()
+
+        // 1. Ensure we have a full listing for PathGuard static pre-check & disk space check
+        let listing: ArchiveListing
+        if let provided = request.listing, !provided.requiresPasswordToList {
+            listing = provided
+        } else {
+            let fetched = try await list(url: request.archiveURL, password: request.password)
+            if fetched.requiresPasswordToList {
+                throw ArchiveError.passwordRequired(entryPath: nil)
+            }
+            listing = fetched
+        }
+
+        // 2. Full static PathGuard validation BEFORE extracting anything (PLAN.md §4.2)
+        let pathGuard = PathGuard()
+        try pathGuard.validate(entries: listing.entries, allowLinks: true)
+
+        // 3. Determine required uncompressed bytes & check available disk space
+        let targetEntries = resolveSelectedEntries(in: listing, selectedPaths: request.selectedEntryPaths)
+        let requiredBytes = targetEntries.reduce(UInt64(0)) { acc, entry in
+            entry.isDirectory ? acc : (acc &+ entry.uncompressedSize)
+        }
+        try checkAvailableDiskSpace(requiredBytes: requiredBytes, at: request.destinationURL)
+
+        // 4. Extract into private 0700 staging directory
+        let stagingDir = try PrivateTempDirectory(prefix: "extract")
+        defer { stagingDir.cleanup() }
+
+        let extractedWarnings = try await extractIntoStaging(
+            archiveURL: request.archiveURL,
+            listing: listing,
+            targetEntries: request.selectedEntryPaths == nil ? nil : targetEntries,
+            stagingDir: stagingDir,
+            password: request.password,
+            progress: progress
+        )
+
+        try Task.checkCancellation()
+
+        // 5. Post-extract lstat + readlink verification on staging tree
+        let mover = StagingMover()
+        try mover.verifyStagingTree(at: stagingDir.url)
+
+        // 6. Move verified items into user's destination according to overwritePolicy
+        let count = try await mover.moveVerifiedTree(
+            from: stagingDir.url,
+            to: request.destinationURL,
+            overwritePolicy: request.overwritePolicy,
+            conflictHandler: conflictHandler
+        )
+
+        progress?(ArchiveJobProgress(fractionCompleted: 1.0, currentPath: nil, statusText: "解压完成"))
+        return ExtractResult(
+            destinationURL: request.destinationURL,
+            extractedItemCount: count,
+            warnings: extractedWarnings
+        )
+    }
+
+    /// Extracts all or selected entries directly into a caller-managed private staging directory
+    /// after running full PathGuard validation. Used by both normal extraction and C4 drag-out promises.
+    public func extractToVerifiedStaging(
+        archiveURL: URL,
+        listing: ArchiveListing,
+        selectedEntryPaths: Set<String>?,
+        password: String?,
+        progress: ArchiveProgressHandler? = nil
+    ) async throws -> PrivateTempDirectory {
+        try Task.checkCancellation()
+
+        let pathGuard = PathGuard()
+        try pathGuard.validate(entries: listing.entries, allowLinks: true)
+
+        let targetEntries: [ArchiveEntry]? = selectedEntryPaths.map {
+            resolveSelectedEntries(in: listing, selectedPaths: $0)
+        }
+
+        let stagingDir = try PrivateTempDirectory(prefix: "stage")
+        do {
+            _ = try await extractIntoStaging(
+                archiveURL: archiveURL,
+                listing: listing,
+                targetEntries: targetEntries,
+                stagingDir: stagingDir,
+                password: password,
+                progress: progress
+            )
+            let mover = StagingMover()
+            try mover.verifyStagingTree(at: stagingDir.url)
+            return stagingDir
+        } catch {
+            stagingDir.cleanup()
+            throw error
+        }
+    }
+
+    private func extractIntoStaging(
+        archiveURL: URL,
+        listing: ArchiveListing,
+        targetEntries: [ArchiveEntry]?,
+        stagingDir: PrivateTempDirectory,
+        password: String?,
+        progress: ArchiveProgressHandler?
+    ) async throws -> [String] {
+        // Prepare UTF-8 listfile if extracting a subset of entries
+        let listfileDir: PrivateTempDirectory?
+        let listfilePath: String?
+        if let targetEntries {
+            let lfDir = try PrivateTempDirectory(prefix: "listfile")
+            let lfURL = lfDir.fileURL(named: "include.txt")
+            let lines = targetEntries
+                .filter { !$0.isSynthetic }
+                .map { $0.rawPath }
+            let content = lines.joined(separator: "\n") + (lines.isEmpty ? "" : "\n")
+            try content.write(to: lfURL, atomically: true, encoding: .utf8)
+            listfileDir = lfDir
+            listfilePath = lfURL.path
+        } else {
+            listfileDir = nil
+            listfilePath = nil
+        }
+        defer { listfileDir?.cleanup() }
+
+        if listing.usesCompressedTarPipeline {
+            return try await extractCompressedTarPipeline(
+                archiveURL: archiveURL,
+                stagingURL: stagingDir.url,
+                listfilePath: listfilePath,
+                progress: progress
+            )
+        }
+
+        // Standard `7zz x`
+        // CRITICAL (PLAN.md §2.4): `-scsUTF-8 -spd -i@<listfile>` MUST come BEFORE `-- <archive>`!
+        let pw = SevenZipPasswordDelivery.forReadCommand(password: password)
+        var args = ["x", "-bsp1", "-bb1", "-sccUTF-8"]
+        if let listfilePath {
+            args.append(contentsOf: ["-scsUTF-8", "-spd", "-i@\(listfilePath)"])
+        }
+        args.append(contentsOf: ["-o\(stagingDir.url.path)", "-aoa", "-y"])
+        args.append(contentsOf: pw.extraArguments)
+        args.append(contentsOf: ["--", archiveURL.path])
+
+        let parser = ProgressParser(forceIndeterminate: false)
+        let result = try await runner.run(
+            executableURL: engineInfo.executableURL,
+            arguments: args,
+            stdinData: pw.stdinData,
+            preventSleepReason: "MacArchiver 正在解压 \(archiveURL.lastPathComponent)",
+            onStdoutChunk: { chunk in
+                for update in parser.feed(chunk) {
+                    progress?(update)
+                }
+            }
+        )
+        for update in parser.flush() {
+            progress?(update)
+        }
+
+        return try handleExtractionExit(
+            exitCode: result.exitCode,
+            stdout: result.stdoutString,
+            stderr: result.stderrString,
+            passwordWasProvided: password != nil
+        )
+    }
+
+    private func extractCompressedTarPipeline(
+        archiveURL: URL,
+        stagingURL: URL,
+        listfilePath: String?,
+        progress: ArchiveProgressHandler?
+    ) async throws -> [String] {
+        // Per PLAN_REVIEW_ROUND2 §4 item 3: compressed tar pipeline consumer reads from stdin without total byte count,
+        // so use indeterminate progress rather than leaving progress stuck at 0%.
+        progress?(.indeterminate(statusText: "正在流式解压压缩 TAR…"))
+
+        let producerArgs = ["x", "-so", "-y", "-p", "--", archiveURL.path]
+        var consumerArgs = ["x", "-ttar", "-si", "-bsp1", "-bb1", "-sccUTF-8"]
+        if let listfilePath {
+            consumerArgs.append(contentsOf: ["-scsUTF-8", "-spd", "-i@\(listfilePath)"])
+        }
+        consumerArgs.append(contentsOf: ["-o\(stagingURL.path)", "-aoa", "-y", "-p"])
+
+        let parser = ProgressParser(forceIndeterminate: true)
+        let result = try await runner.runPipeline(
+            producerURL: engineInfo.executableURL,
+            producerArguments: producerArgs,
+            consumerURL: engineInfo.executableURL,
+            consumerArguments: consumerArgs,
+            preventSleepReason: "MacArchiver 正在解压 \(archiveURL.lastPathComponent)",
+            onConsumerStdoutChunk: { chunk in
+                for update in parser.feed(chunk) {
+                    progress?(update)
+                }
+            }
+        )
+        for update in parser.flush() {
+            progress?(update)
+        }
+
+        if result.producerExitCode != 0 && result.producerExitCode != 1 {
+            if let err = errorMapper.mapError(
+                exitCode: result.producerExitCode,
+                stdout: "",
+                stderr: String(decoding: result.producerStderr, as: UTF8.self),
+                passwordWasProvided: false
+            ) {
+                throw err
+            }
+        }
+
+        return try handleExtractionExit(
+            exitCode: result.consumerExitCode,
+            stdout: result.consumerStdoutString,
+            stderr: result.combinedStderrString,
+            passwordWasProvided: false
+        )
+    }
+
+    private func handleExtractionExit(
+        exitCode: Int32,
+        stdout: String,
+        stderr: String,
+        passwordWasProvided: Bool
+    ) throws -> [String] {
+        guard let mapped = errorMapper.mapError(
+            exitCode: exitCode,
+            stdout: stdout,
+            stderr: stderr,
+            passwordWasProvided: passwordWasProvided
+        ) else {
+            return []
+        }
+
+        if case .warning(let message) = mapped {
+            return [message]
+        }
+        throw mapped
+    }
+
+    /// Expands selected paths (including directory subtrees) into matching `ArchiveEntry` list.
+    func resolveSelectedEntries(
+        in listing: ArchiveListing,
+        selectedPaths: Set<String>?
+    ) -> [ArchiveEntry] {
+        guard let selectedPaths else {
+            return listing.entries
+        }
+        let normalizedSelection = Set(selectedPaths.map { ArchiveEntry.normalizePath($0) })
+        return listing.entries.filter { entry in
+            if normalizedSelection.contains(entry.path) {
+                return true
+            }
+            for sel in normalizedSelection {
+                if entry.path.hasPrefix(sel + "/") {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+
+    private func checkAvailableDiskSpace(requiredBytes: UInt64, at destinationURL: URL) throws {
+        guard requiredBytes > 0 else { return }
+
+        // Find nearest existing ancestor for volume query
+        var probeURL = destinationURL
+        let fm = FileManager.default
+        while !fm.fileExists(atPath: probeURL.path) {
+            let parent = probeURL.deletingLastPathComponent()
+            if parent.path == probeURL.path { break }
+            probeURL = parent
+        }
+
+        if let values = try? probeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey]) {
+            let available: Int64? = values.volumeAvailableCapacityForImportantUsage ?? values.volumeAvailableCapacity.map { Int64($0) }
+            if let available, available >= 0 {
+                let availUInt = UInt64(available)
+                // Add small headroom (1 MB) if required is huge; exact check ensures Zip Bombs are caught
+                if requiredBytes > availUInt {
+                    throw ArchiveError.insufficientDiskSpace(
+                        requiredBytes: requiredBytes,
+                        availableBytes: availUInt
+                    )
+                }
+            }
+        }
+    }
+}

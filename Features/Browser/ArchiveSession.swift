@@ -16,10 +16,12 @@ public enum EntrySortKey: String, Sendable {
 @Observable
 final class ArchiveSession: Identifiable {
     let id: UUID
-    private let engine: SevenZipEngine?
+    let engine: SevenZipEngine?
+    let extractVM = ExtractViewModel()
 
     private(set) var archiveURL: URL?
     private(set) var listing: ArchiveListing?
+    var cachedPassword: String?
     var currentDirectoryPath: String = ""
     var selectedEntryPaths: Set<String> = []
     var sortKey: EntrySortKey = .name
@@ -165,5 +167,7 @@ final class ArchiveSession: Identifiable {
     func cancelActiveWork() {
         activeTask?.cancel()
         activeTask = nil
+        extractVM.cancelExtraction()
+        cachedPassword = nil
     }
 }

@@ -86,6 +86,22 @@ struct ArchiveBrowserView: View {
                 .help("打开压缩包 (⌘O)")
 
                 Button {
+                    session.extractVM.presentOptions(selectedOnly: false)
+                } label: {
+                    Label("解压全部", systemImage: "arrow.down.doc")
+                }
+                .disabled(!canExtract)
+                .help("将全部文件解压到指定目录")
+
+                Button {
+                    session.extractVM.presentOptions(selectedOnly: true)
+                } label: {
+                    Label("解压选中", systemImage: "doc.on.doc")
+                }
+                .disabled(!canExtract || session.selectedEntryPaths.isEmpty)
+                .help("仅解压选中的文件或目录")
+
+                Button {
                     session.reload()
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
@@ -94,10 +110,56 @@ struct ArchiveBrowserView: View {
                 .help("重新读取当前压缩包")
             }
         }
+        .sheet(isPresented: Binding(
+            get: { session.extractVM.isPresentingOptions },
+            set: { session.extractVM.isPresentingOptions = $0 }
+        )) {
+            if let archiveURL = session.archiveURL, let listing = session.listing, let engine = session.engine {
+                ExtractOptionsSheet(
+                    viewModel: session.extractVM,
+                    archiveName: archiveURL.lastPathComponent,
+                    selectedCount: session.selectedEntryPaths.count,
+                    onConfirm: {
+                        session.extractVM.startExtraction(
+                            engine: engine,
+                            archiveURL: archiveURL,
+                            listing: listing,
+                            selectedPaths: session.selectedEntryPaths,
+                            password: session.cachedPassword
+                        )
+                    }
+                )
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { session.extractVM.isExtracting },
+            set: { _ in }
+        )) {
+            ExtractProgressSheet(
+                viewModel: session.extractVM,
+                archiveName: session.archiveURL?.lastPathComponent ?? ""
+            )
+            .interactiveDismissDisabled(true)
+        }
+        .alert("解压失败", isPresented: Binding(
+            get: { session.extractVM.lastError != nil },
+            set: { if !$0 { session.extractVM.lastError = nil } }
+        )) {
+            Button("好", role: .cancel) {
+                session.extractVM.lastError = nil
+            }
+        } message: {
+            Text(session.extractVM.lastError ?? "")
+        }
         .onDisappear {
             session.cancelActiveWork()
             appState.sessionWindowClosed(sessionID: session.id)
         }
+    }
+
+    private var canExtract: Bool {
+        guard let listing = session.listing else { return false }
+        return !listing.requiresPasswordToList && !session.isLoading && !session.extractVM.isExtracting
     }
 
     private func breadcrumbBar(listing: ArchiveListing) -> some View {
