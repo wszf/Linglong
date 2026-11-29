@@ -4,3 +4,7 @@ DerivedData/
 build/
 *.xcuserstate
 .swiftpm/
+MacArchiver.xcodeproj/
+Helpers/7zz
+Helpers/License.txt
+Packages/MacArchiverCore/.build/

@@ -1,0 +1,91 @@
+name: MacArchiver
+options:
+  bundleIdPrefix: com.wszf
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+
+packages:
+  MacArchiverCore:
+    path: Packages/MacArchiverCore
+
+settings:
+  base:
+    ARCHS: arm64
+    ONLY_ACTIVE_ARCH: YES
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_HARDENED_RUNTIME: YES
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "-"
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  MacArchiver:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - MacArchiver.entitlements
+    dependencies:
+      - package: MacArchiverCore
+        product: Domain
+      - package: MacArchiverCore
+        product: EngineHost
+      - package: MacArchiverCore
+        product: ArchiveKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wszf.MacArchiver
+        PRODUCT_NAME: MacArchiver
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        INFOPLIST_FILE: App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: App/MacArchiver.entitlements
+        COMBINE_HIDPI_IMAGES: YES
+    postBuildScripts:
+      - name: Bundle and Sign Official 7zz Helper
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          HELPER_SRC="${PROJECT_DIR}/Helpers/7zz"
+          LICENSE_SRC="${PROJECT_DIR}/Helpers/License.txt"
+          HELPER_DST_DIR="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Helpers"
+          RES_DST_DIR="${BUILT_PRODUCTS_DIR}/${CONTENTS_FOLDER_PATH}/Resources"
+          HELPER_DST="${HELPER_DST_DIR}/7zz"
+          LICENSE_DST="${RES_DST_DIR}/7zip-License.txt"
+
+          if [[ ! -x "$HELPER_SRC" ]]; then
+            echo "error: Official Helpers/7zz not found. Run Scripts/fetch-7zz.sh first." >&2
+            exit 1
+          fi
+          if [[ ! -f "$LICENSE_SRC" ]]; then
+            echo "error: Official Helpers/License.txt not found. Run Scripts/fetch-7zz.sh first." >&2
+            exit 1
+          fi
+
+          mkdir -p "$HELPER_DST_DIR" "$RES_DST_DIR"
+          cp -f "$HELPER_SRC" "$HELPER_DST"
+          chmod 755 "$HELPER_DST"
+          xattr -d com.apple.quarantine "$HELPER_DST" 2>/dev/null || true
+
+          cp -f "$LICENSE_SRC" "$LICENSE_DST"
+          xattr -d com.apple.quarantine "$LICENSE_DST" 2>/dev/null || true
+
+          # Inside-out signing: sign Helper with Hardened Runtime before outer .app signing
+          codesign --force --options runtime --sign "${CODE_SIGN_IDENTITY:--}" "$HELPER_DST"
+
+schemes:
+  MacArchiver:
+    build:
+      targets:
+        MacArchiver: all
+    run:
+      config: Debug
+    archive:
+      config: Release
