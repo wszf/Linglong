@@ -28,8 +28,14 @@ final class ArchiveSession: Identifiable {
     var sortAscending: Bool = true
 
     private(set) var isLoading: Bool = false
+    private(set) var isDragOutBusy: Bool = false
+    private(set) var dragOutStatusText: String?
     private(set) var errorMessage: String?
 
+    /// Hook used in C6 to prompt for password during encrypted drag-out; defaults to nil in C4.
+    var requestPasswordForDragOut: ((_ entryPath: String?, _ wasWrongPassword: Bool) async -> String?)?
+
+    private var activeDragOutCount = 0
     private var activeTask: Task<Void, Never>?
 
     init(id: UUID = UUID(), engine: SevenZipEngine?) {
@@ -161,6 +167,20 @@ final class ArchiveSession: Identifiable {
     func activate(entry: ArchiveEntry) {
         if entry.isDirectory {
             navigateTo(directoryPath: entry.path)
+        }
+    }
+
+    func setDragOutBusy(_ busy: Bool, itemName: String? = nil) {
+        if busy {
+            activeDragOutCount += 1
+            isDragOutBusy = true
+            dragOutStatusText = itemName.map { "正在拖出「\($0)」…" } ?? "正在拖出解压…"
+        } else {
+            activeDragOutCount = max(0, activeDragOutCount - 1)
+            if activeDragOutCount == 0 {
+                isDragOutBusy = false
+                dragOutStatusText = nil
+            }
         }
     }
 

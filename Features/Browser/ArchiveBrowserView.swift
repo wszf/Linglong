@@ -1,11 +1,13 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 import Domain
 
 struct ArchiveBrowserView: View {
     let appState: AppState
     @Bindable var session: ArchiveSession
     @Environment(\.openWindow) private var openWindow
+    @State private var isDropTargeted = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,6 +30,7 @@ struct ArchiveBrowserView: View {
                             selectedPaths: $session.selectedEntryPaths,
                             sortKey: $session.sortKey,
                             sortAscending: $session.sortAscending,
+                            session: session,
                             onActivateEntry: { entry in
                                 session.activate(entry: entry)
                             },
@@ -75,6 +78,29 @@ struct ArchiveBrowserView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 480)
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 4]))
+                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay {
+                        VStack(spacing: 8) {
+                            Image(systemName: "arrow.down.doc.fill")
+                                .font(.system(size: 36))
+                                .foregroundStyle(Color.accentColor)
+                            Text("松开以打开压缩包")
+                                .font(.headline)
+                        }
+                        .padding(16)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .padding(10)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleDroppedProviders(providers)
+        }
         .navigationTitle(session.windowTitle)
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -226,6 +252,14 @@ struct ArchiveBrowserView: View {
                 Text("已选 \(session.selectedEntryPaths.count) 项")
                     .foregroundStyle(.primary)
             }
+            if session.isDragOutBusy {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text(session.dragOutStatusText ?? "正在拖出解压…")
+                }
+                .foregroundStyle(Color.accentColor)
+            }
             Spacer()
             Text("总大小：\(totalUncompressed)（压缩后：\(totalPacked)）")
             if listing.isSolid {
@@ -272,7 +306,7 @@ struct ArchiveBrowserView: View {
                 .font(.system(size: 52, weight: .light))
                 .foregroundStyle(.secondary)
 
-            Text("打开压缩包以浏览内容")
+            Text("打开压缩包或将压缩包拖入窗口")
                 .font(.title2.bold())
 
             Text("支持 ZIP、RAR / RAR5、7z、TAR、GZ、BZ2、XZ 及 .tar.gz / .tar.bz2 / .tar.xz")
@@ -358,5 +392,43 @@ struct ArchiveBrowserView: View {
                 openWindow(id: "archive", value: id)
             })
         }
+    }
+
+    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+        guard !fileProviders.isEmpty else { return false }
+
+        let sessionID = session.id
+        let appState = self.appState
+        let openWindowAction = self.openWindow
+
+        for (index, provider) in fileProviders.enumerated() {
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let resolvedURL: URL?
+                if let data = item as? Data {
+                    resolvedURL = URL(dataRepresentation: data, relativeTo: nil)
+                } else if let url = item as? URL {
+                    resolvedURL = url
+                } else if let str = item as? String {
+                    resolvedURL = URL(string: str)
+                } else {
+                    resolvedURL = nil
+                }
+
+                guard let url = resolvedURL, url.isFileURL else { return }
+                let detected = ArchiveFormat.detect(from: url)
+                if case .unknown = detected {
+                    return
+                }
+
+                Task { @MainActor in
+                    let preferred: UUID? = (index == 0) ? sessionID : nil
+                    appState.openArchive(url: url, preferredSessionID: preferred, openWindow: { id in
+                        openWindowAction(id: "archive", value: id)
+                    })
+                }
+            }
+        }
+        return true
     }
 }

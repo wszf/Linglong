@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 import Domain
+import ArchiveKit
 
 /// Subclass of NSTableView that forwards Return/Enter and Backspace/Cmd+Up for keyboard navigation.
 final class ArchiveEntryNSTableView: NSTableView {
@@ -26,12 +27,127 @@ final class ArchiveEntryNSTableView: NSTableView {
     }
 }
 
-/// AppKit view-based NSTableView for multi-column, multi-select, high-performance archive listing.
+private final class PromiseCompletionBox: @unchecked Sendable {
+    private let handler: (Error?) -> Void
+    init(_ handler: @escaping (Error?) -> Void) {
+        self.handler = handler
+    }
+    func finish(_ error: Error?) {
+        handler(error)
+    }
+}
+
+/// Bridges `NSFilePromiseProviderDelegate` on a background queue cleanly under Swift 6 strict concurrency.
+private final class DragOutPromiseDelegate: NSObject, NSFilePromiseProviderDelegate, @unchecked Sendable {
+    private let engine: SevenZipEngine
+    private let archiveURL: URL
+    private let listing: ArchiveListing
+    private let getCachedPassword: @Sendable () async -> String?
+    private let requestPassword: @Sendable (_ entryPath: String?, _ wasWrong: Bool) async -> String?
+    private let onBusyChanged: @Sendable (Bool, String?) -> Void
+    private let queue: OperationQueue
+    private let resolver = DragOutPathResolver()
+
+    init(
+        engine: SevenZipEngine,
+        archiveURL: URL,
+        listing: ArchiveListing,
+        getCachedPassword: @escaping @Sendable () async -> String?,
+        requestPassword: @escaping @Sendable (_ entryPath: String?, _ wasWrong: Bool) async -> String?,
+        onBusyChanged: @escaping @Sendable (Bool, String?) -> Void
+    ) {
+        self.engine = engine
+        self.archiveURL = archiveURL
+        self.listing = listing
+        self.getCachedPassword = getCachedPassword
+        self.requestPassword = requestPassword
+        self.onBusyChanged = onBusyChanged
+        let opQueue = OperationQueue()
+        opQueue.name = "com.wszf.MacArchiver.DragOutQueue"
+        opQueue.qualityOfService = .userInitiated
+        self.queue = opQueue
+    }
+
+    func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
+        queue
+    }
+
+    func filePromiseProvider(_ filePromiseProvider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+        if let entry = filePromiseProvider.userInfo as? ArchiveEntry {
+            return resolver.promisedFileName(for: entry)
+        }
+        return "extracted_item"
+    }
+
+    func filePromiseProvider(
+        _ filePromiseProvider: NSFilePromiseProvider,
+        writePromiseTo url: URL,
+        completionHandler: @escaping (Error?) -> Void
+    ) {
+        guard let entry = filePromiseProvider.userInfo as? ArchiveEntry else {
+            completionHandler(ArchiveError.ioError("无效的拖出条目"))
+            return
+        }
+
+        let engine = self.engine
+        let archiveURL = self.archiveURL
+        let listing = self.listing
+        let getCachedPassword = self.getCachedPassword
+        let requestPassword = self.requestPassword
+        let onBusyChanged = self.onBusyChanged
+
+        let completion = PromiseCompletionBox(completionHandler)
+        onBusyChanged(true, entry.name)
+
+        Task {
+            defer { onBusyChanged(false, nil) }
+
+            var currentPassword = await getCachedPassword()
+            var attemptedWrong = false
+
+            while true {
+                do {
+                    try await engine.extractEntryForPromise(
+                        archiveURL: archiveURL,
+                        listing: listing,
+                        entry: entry,
+                        promisedURL: url,
+                        password: currentPassword
+                    )
+                    completion.finish(nil)
+                    return
+                } catch let error as ArchiveError {
+                    switch error {
+                    case .passwordRequired(let failedEntry), .wrongPassword(let failedEntry):
+                        let isWrong = (currentPassword != nil) || attemptedWrong
+                        if let newPassword = await requestPassword(failedEntry ?? entry.path, isWrong) {
+                            currentPassword = newPassword
+                            attemptedWrong = true
+                            continue
+                        } else {
+                            completion.finish(ArchiveError.cancelled)
+                            return
+                        }
+                    default:
+                        completion.finish(error)
+                        return
+                    }
+                } catch {
+                    completion.finish(error)
+                    return
+                }
+            }
+        }
+    }
+}
+
+/// AppKit view-based NSTableView for multi-column, multi-select, drag-out archive listing.
 struct EntryTableView: NSViewRepresentable {
     let entries: [ArchiveEntry]
     @Binding var selectedPaths: Set<String>
     @Binding var sortKey: EntrySortKey
     @Binding var sortAscending: Bool
+    let session: ArchiveSession
     let onActivateEntry: (ArchiveEntry) -> Void
     let onNavigateUp: () -> Void
 
@@ -60,6 +176,8 @@ struct EntryTableView: NSViewRepresentable {
         tableView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
         tableView.rowHeight = 24
         tableView.intercellSpacing = NSSize(width: 8, height: 2)
+        // Enable drag-out copy to Finder / external apps
+        tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
 
         let nameCol = NSTableColumn(identifier: Self.nameColID)
         nameCol.title = "名称"
@@ -121,6 +239,8 @@ struct EntryTableView: NSViewRepresentable {
 
         private var entries: [ArchiveEntry] = []
         private var isProgrammaticSelection = false
+        private var activePromiseDelegates: [DragOutPromiseDelegate] = []
+        private let dragOutResolver = DragOutPathResolver()
 
         private let byteFormatter: ByteCountFormatter = {
             let f = ByteCountFormatter()
@@ -148,7 +268,6 @@ struct EntryTableView: NSViewRepresentable {
                 isProgrammaticSelection = false
             }
 
-            // Sync selection from SwiftUI binding
             var targetIndexes = IndexSet()
             for (idx, entry) in entries.enumerated() where selectedPaths.contains(entry.path) {
                 targetIndexes.insert(idx)
@@ -173,6 +292,51 @@ struct EntryTableView: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int {
             entries.count
+        }
+
+        func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> (any NSPasteboardWriting)? {
+            guard row >= 0, row < entries.count else { return nil }
+            let entry = entries[row]
+            let session = parent.session
+            guard let engine = session.engine,
+                  let archiveURL = session.archiveURL,
+                  let listing = session.listing else {
+                return nil
+            }
+
+            let promiseDelegate = DragOutPromiseDelegate(
+                engine: engine,
+                archiveURL: archiveURL,
+                listing: listing,
+                getCachedPassword: { @MainActor [weak session] in
+                    session?.cachedPassword
+                },
+                requestPassword: { @MainActor [weak session] entryPath, wasWrong in
+                    guard let session, let handler = session.requestPasswordForDragOut else {
+                        return nil
+                    }
+                    let pw = await handler(entryPath, wasWrong)
+                    if let pw {
+                        session.cachedPassword = pw
+                    }
+                    return pw
+                },
+                onBusyChanged: { [weak session] busy, name in
+                    Task { @MainActor [weak session] in
+                        session?.setDragOutBusy(busy, itemName: name)
+                    }
+                }
+            )
+            // Keep delegate alive while drag session / promise executes (bounded ring)
+            activePromiseDelegates.append(promiseDelegate)
+            if activePromiseDelegates.count > 64 {
+                activePromiseDelegates.removeFirst(activePromiseDelegates.count - 64)
+            }
+
+            let fileType = dragOutResolver.promisedUTTypeIdentifier(for: entry)
+            let provider = NSFilePromiseProvider(fileType: fileType, delegate: promiseDelegate)
+            provider.userInfo = entry
+            return provider
         }
 
         func tableView(_ tableView: NSTableView, sortDescriptorsDidChange oldDescriptors: [NSSortDescriptor]) {
@@ -214,7 +378,6 @@ struct EntryTableView: NSViewRepresentable {
                     text = byteFormatter.string(fromByteCount: Int64(min(packed, UInt64(Int64.max))))
                     isDash = false
                 } else {
-                    // Solid 7z / RAR5 subsequent entries have nil packedSize -> display "—" instead of "0 B"
                     text = "—"
                     isDash = true
                 }
