@@ -17,6 +17,12 @@ public protocol ArchiveEngine: Sendable {
         request: CreateArchiveRequest,
         progress: ArchiveProgressHandler?
     ) async throws -> URL
+    func test(
+        url: URL,
+        listing: ArchiveListing?,
+        password: String?,
+        progress: ArchiveProgressHandler?
+    ) async throws -> TestReport
 }
 
 public struct SevenZipEngine: ArchiveEngine, Sendable {

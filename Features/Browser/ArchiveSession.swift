@@ -18,6 +18,7 @@ final class ArchiveSession: Identifiable {
     let id: UUID
     let engine: SevenZipEngine?
     let extractVM = ExtractViewModel()
+    let testVM = TestArchiveViewModel()
     let passwordPrompt = PasswordPromptController()
 
     private(set) var archiveURL: URL?
@@ -228,6 +229,7 @@ final class ArchiveSession: Identifiable {
         activeTask?.cancel()
         activeTask = nil
         extractVM.cancelExtraction()
+        testVM.cancel()
         passwordPrompt.cancel()
         cachedPassword = nil
     }

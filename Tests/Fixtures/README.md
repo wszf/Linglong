@@ -19,3 +19,6 @@
 | `malicious_symlink_escape.tar` | TAR（`badlink -> ../../../etc/passwd`） | 本地 Python `tarfile` 合成 | 单条越界符号链接拦截测试（C3） |
 | `malicious_two_stage_symlink.tar` | TAR（`Sub -> /tmp` + `sub/authorized_keys`） | 本地 Python `tarfile` 合成 | 两段式符号链接穿越 + APFS 大小写不敏感碰撞拦截测试（C3） |
 | `malicious_hardlink_escape.tar` | TAR（`escape_hl -> ../../etc/hosts`） | 本地 Python `tarfile` 合成 | 硬链接路径逃逸拦截测试（C3） |
+| `corrupted_truncated.7z` | 截断损坏的 7z | 截断 `sample.7z` 一半生成 | 完整性测试失败断言（C7） |
+| `corrupted_truncated.zip` | 截断损坏的 ZIP | 截断 `sample.zip` 一半生成 | 完整性测试失败断言（C7） |
+| `corrupted_inner_tar.tar.gz` | 外层 GZIP 完好、内层 TAR 截断损坏的 `.tar.gz` | Python `tarfile` + `gzip` 合成 | 证明压缩 tar 完整性测试穿透至内层 tar，而非仅测外层流（C7） |

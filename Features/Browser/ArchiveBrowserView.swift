@@ -129,6 +129,27 @@ struct ArchiveBrowserView: View {
                 .help("仅解压选中的文件或目录")
 
                 Button {
+                    if let engine = session.engine, let archiveURL = session.archiveURL {
+                        session.testVM.startTest(
+                            engine: engine,
+                            archiveURL: archiveURL,
+                            listing: session.listing,
+                            cachedPassword: session.cachedPassword,
+                            passwordProvider: { ctx in
+                                await session.passwordPrompt.requestPassword(context: ctx)
+                            },
+                            onPasswordUpdated: { newPassword in
+                                session.cachedPassword = newPassword
+                            }
+                        )
+                    }
+                } label: {
+                    Label("测试", systemImage: "checkmark.shield")
+                }
+                .disabled(session.archiveURL == nil || session.engine == nil || session.isLoading || session.testVM.isTesting)
+                .help("测试压缩包完整性")
+
+                Button {
                     isShowingCreateSheet = true
                 } label: {
                     Label("新建", systemImage: "plus.rectangle.on.folder")
@@ -208,7 +229,23 @@ struct ArchiveBrowserView: View {
             }
         }
         .sheet(isPresented: Binding(
-            get: { !session.extractVM.isExtracting && session.passwordPrompt.isPresenting },
+            get: { session.testVM.isPresented },
+            set: { if !$0 { session.testVM.dismiss() } }
+        )) {
+            TestArchiveSheet(
+                viewModel: session.testVM,
+                archiveName: session.archiveURL?.lastPathComponent ?? ""
+            )
+            .interactiveDismissDisabled(session.testVM.isTesting)
+            .sheet(isPresented: Binding(
+                get: { session.passwordPrompt.isPresenting },
+                set: { if !$0 { session.passwordPrompt.cancel() } }
+            )) {
+                PasswordSheet(controller: session.passwordPrompt)
+            }
+        }
+        .sheet(isPresented: Binding(
+            get: { !session.extractVM.isExtracting && !session.testVM.isPresented && session.passwordPrompt.isPresenting },
             set: { if !$0 { session.passwordPrompt.cancel() } }
         )) {
             PasswordSheet(controller: session.passwordPrompt)
