@@ -10,7 +10,7 @@ struct ArchiveBrowserView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var isDropTargeted = false
     @State private var isShowingCreateSheet = false
-    @FocusState private var isSearchFieldFocused: Bool
+    @State private var searchFocusRequestID = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -221,69 +221,45 @@ struct ArchiveBrowserView: View {
                 }
                 .disabled(session.archiveURL == nil || session.isLoading)
                 .help("重新读取当前压缩包")
+            }
 
+            ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    ForEach(FilenameEncoding.allCases) { enc in
-                        Button {
-                            session.selectFilenameEncoding(enc)
-                        } label: {
-                            HStack {
-                                Text(enc.displayName)
-                                if session.listing?.selectedEncoding == enc {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
+                    Picker(
+                        "文件名编码",
+                        selection: Binding(
+                            get: { session.listing?.selectedEncoding ?? .auto },
+                            set: { session.selectFilenameEncoding($0) }
+                        )
+                    ) {
+                        ForEach(FilenameEncoding.allCases) { enc in
+                            Text(enc.displayName).tag(enc)
                         }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 } label: {
-                    Label(session.encodingMenuLabel, systemImage: "character.book.closed")
+                    Text(session.encodingToolbarLabel)
                 }
                 .disabled(!(session.listing?.supportsFilenameEncodingSelection ?? false) || session.isLoading)
-                .help("切换 ZIP 文件名编码（7z / RAR 等自带 Unicode 格式无需切换）")
+                .help(session.encodingToolbarHelp)
             }
 
-            ToolbarItem(placement: .automatic) {
-                HStack(spacing: 4) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                    TextField("搜索文件名…", text: $session.searchQuery)
-                        .textFieldStyle(.plain)
-                        .frame(width: 150)
-                        .focused($isSearchFieldFocused)
-                        .onExitCommand {
-                            session.clearSearch()
-                            isSearchFieldFocused = false
-                        }
-                        .disabled(session.listing == nil || session.listing?.requiresPasswordToList == true)
-                    if session.isSearching {
-                        Button {
-                            session.clearSearch()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .font(.caption)
-                        }
-                        .buttonStyle(.plain)
-                        .help("清空搜索 (Esc)")
-                    }
+            if #available(macOS 26.0, *) {
+                ToolbarItem(placement: .automatic) {
+                    searchFieldToolbarControl
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
-                )
+                .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .automatic) {
+                    searchFieldToolbarControl
+                }
             }
-        }
-        .onChange(of: isSearchFieldFocused) { _, focused in
-            session.isSearchFieldActive = focused
         }
         .onReceive(NotificationCenter.default.publisher(for: .macArchiverFocusSearchField)) { _ in
             guard session.listing != nil, session.listing?.requiresPasswordToList == false else { return }
             if NSApp.keyWindow?.title == session.windowTitle {
-                isSearchFieldFocused = true
+                searchFocusRequestID &+= 1
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .macArchiverToggleQuickLook)) { _ in
@@ -432,6 +408,21 @@ struct ArchiveBrowserView: View {
             session.cancelActiveWork()
             appState.sessionWindowClosed(sessionID: session.id)
         }
+    }
+
+    private var searchFieldToolbarControl: some View {
+        ToolbarSearchField(
+            text: $session.searchQuery,
+            isActive: $session.isSearchFieldActive,
+            placeholder: "搜索文件名…",
+            isDisabled: session.listing == nil || session.listing?.requiresPasswordToList == true,
+            focusRequestID: searchFocusRequestID,
+            width: 200,
+            onClear: {
+                session.clearSearch()
+            }
+        )
+        .help("搜索文件名 (⌘F，Esc 清空)")
     }
 
     private var canExtract: Bool {

@@ -294,6 +294,22 @@ final class ArchiveSession: Identifiable {
         return "编码：\(listing.selectedEncoding.shortName)"
     }
 
+    /// Short label for the native toolbar encoding menu (e.g. "自动", "GB18030", "Unicode").
+    var encodingToolbarLabel: String {
+        guard let listing, listing.supportsFilenameEncodingSelection else {
+            return "Unicode"
+        }
+        return listing.selectedEncoding.shortName
+    }
+
+    /// Detailed tooltip for the toolbar encoding menu, showing resolved encoding when auto-detected.
+    var encodingToolbarHelp: String {
+        guard let listing, listing.supportsFilenameEncodingSelection else {
+            return "\(encodingMenuLabel)（7z / RAR 等自带 Unicode 格式无需切换）"
+        }
+        return "\(encodingMenuLabel) — 切换 ZIP 文件名编码"
+    }
+
     /// Re-decodes current ZIP listing immediately in memory without re-running 7zz.
     /// Strict no-op for non-ZIP formats (7z / RAR / RAR5 / etc.).
     func selectFilenameEncoding(_ encoding: FilenameEncoding) {
