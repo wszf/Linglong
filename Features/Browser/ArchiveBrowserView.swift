@@ -8,9 +8,14 @@ struct ArchiveBrowserView: View {
     let appState: AppState
     @Bindable var session: ArchiveSession
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isDropTargeted = false
     @State private var isShowingCreateSheet = false
     @State private var searchFocusRequestID = 0
+
+    private var palette: LinglongPalette {
+        LinglongPalette(colorScheme: colorScheme)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -101,23 +106,30 @@ struct ArchiveBrowserView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 480)
+        .background(palette.windowBackground)
+        .tint(palette.copper)
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 4]))
-                    .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(palette.copper, style: StrokeStyle(lineWidth: 2, dash: [8, 4]))
+                    .background(palette.copperWash, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay {
-                        VStack(spacing: 8) {
-                            Image(systemName: "arrow.down.doc.fill")
-                                .font(.system(size: 36))
-                                .foregroundStyle(Color.accentColor)
+                        VStack(spacing: 10) {
+                            WoodSlideBoxEmblem(opening: 0.72, detail: false)
+                                .frame(width: 84, height: 64)
                             Text("松开以打开压缩包")
-                                .font(.headline)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(palette.textPrimary)
                         }
-                        .padding(16)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 16)
+                        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(palette.glassBorder, lineWidth: 0.7)
+                        )
                     }
-                    .padding(10)
+                    .padding(12)
                     .allowsHitTesting(false)
             }
         }
@@ -596,99 +608,191 @@ struct ArchiveBrowserView: View {
     }
 
     private var emptyStateView: some View {
-        let recentURLs = NSDocumentController.shared.recentDocumentURLs.prefix(6)
+        let recentURLs = Array(NSDocumentController.shared.recentDocumentURLs.prefix(6))
 
-        return VStack(spacing: 18) {
-            Spacer()
-
-            Image(systemName: "archivebox")
-                .font(.system(size: 52, weight: .light))
-                .foregroundStyle(.secondary)
-
-            Text("打开压缩包或将压缩包拖入窗口")
-                .font(.title2.bold())
-
-            Text("支持 ZIP、RAR / RAR5、7z、TAR、GZ、BZ2、XZ 及 .tar.gz / .tar.bz2 / .tar.xz")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 12) {
-                Button {
-                    openPanelAndLoad()
-                } label: {
-                    Label("打开压缩包…", systemImage: "folder")
+        return VStack(spacing: 0) {
+            HStack(spacing: 24) {
+                VStack(spacing: 22) {
+                    Spacer(minLength: 12)
+                    WoodSlideBoxEmblem(opening: 0.6)
+                        .frame(width: 205, height: 155)
+                    Text("将压缩包拖入窗口")
+                        .font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
+                    HStack(spacing: 8) {
+                        ForEach(["ZIP", "7Z", "RAR5", "TAR.GZ"], id: \.self) { name in
+                            Text(name)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(palette.isDark ? palette.copperLight : palette.copperDeep)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5)
+                                .background(palette.copperWash, in: Capsule())
+                        }
+                    }
+                    Spacer(minLength: 12)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+                .frame(minWidth: 260, idealWidth: 314, maxWidth: 330, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isDropTargeted ? palette.copperWash : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            palette.copper.opacity(isDropTargeted ? 0.95 : 0.65),
+                            style: StrokeStyle(lineWidth: isDropTargeted ? 1.4 : 0.85, dash: [5, 5])
+                        )
+                )
 
-                Button {
-                    isShowingCreateSheet = true
-                } label: {
-                    Label("新建压缩包…", systemImage: "plus.rectangle.on.folder")
-                }
-                .controlSize(.large)
-                .disabled(session.engine == nil)
-            }
+                LinglongHairline(palette: palette, vertical: true)
 
-            if !recentURLs.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 11) {
+                    Text("打开压缩包或将压缩包拖入窗口")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    Text("支持 ZIP、RAR / RAR5、7Z、TAR、GZ、BZ2、XZ 及 .tar.gz")
+                        .font(.system(size: 14))
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+
+                    HStack(spacing: 12) {
+                        Button("打开压缩包…") {
+                            openPanelAndLoad()
+                        }
+                        .buttonStyle(LinglongButtonStyle(palette: palette, primary: true))
+
+                        Button("新建压缩包") {
+                            isShowingCreateSheet = true
+                        }
+                        .buttonStyle(LinglongButtonStyle(palette: palette))
+                        .disabled(session.engine == nil)
+                    }
+                    .padding(.top, 8)
+
                     Text("最近打开")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    ForEach(Array(recentURLs), id: \.self) { url in
-                        Button {
-                            appState.openArchive(url: url, preferredSessionID: session.id, openWindow: { id in
-                                openWindow(id: "archive", value: id)
-                            })
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "doc.zipper")
-                                    .foregroundStyle(.secondary)
-                                Text(url.lastPathComponent)
-                                    .lineLimit(1)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
+                        .padding(.top, 20)
+
+                    if recentURLs.isEmpty {
+                        VStack(spacing: 0) {
+                            LinglongHairline(palette: palette)
+                            HStack(spacing: 10) {
+                                LinglongIconView(kind: .open, size: 22, color: palette.textTertiary)
+                                Text("暂无最近打开的压缩包")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(palette.textSecondary)
                                 Spacer()
-                                Text(url.deletingLastPathComponent().lastPathComponent)
-                                    .font(.caption)
-                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(height: 54)
+                            LinglongHairline(palette: palette)
+                        }
+                    } else {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: 0) {
+                                ForEach(recentURLs, id: \.self) { url in
+                                    LinglongHairline(palette: palette)
+                                    Button {
+                                        appState.openArchive(url: url, preferredSessionID: session.id, openWindow: { id in
+                                            openWindow(id: "archive", value: id)
+                                        })
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            LinglongIconView(
+                                                kind: .forArchiveURL(url),
+                                                size: 30,
+                                                color: palette.copper,
+                                                accentColor: palette.copperLight
+                                            )
+                                            VStack(alignment: .leading, spacing: 4) {
+                                                Text(url.lastPathComponent)
+                                                    .font(.system(size: 13.5, weight: .medium))
+                                                    .foregroundStyle(palette.textPrimary)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                Text((url.path as NSString).abbreviatingWithTildeInPath)
+                                                    .font(.system(size: 11))
+                                                    .foregroundStyle(palette.textSecondary)
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                            }
+                                            Spacer(minLength: 8)
+                                            if let sizeLabel = formattedRecentFileSize(for: url) {
+                                                Text(sizeLabel)
+                                                    .font(.system(size: 12))
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(palette.textSecondary)
+                                            }
+                                        }
+                                        .frame(height: 58)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                LinglongHairline(palette: palette)
                             }
                         }
-                        .buttonStyle(.plain)
                     }
+
+                    Spacer(minLength: 0)
                 }
-                .padding(12)
-                .frame(width: 360)
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+                .padding(.top, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            engineStatusBadge
-
-            Spacer()
-
-            HStack {
-                Spacer()
+            LinglongHairline(palette: palette)
+            HStack(spacing: 10) {
+                engineStatusBadge
+                Spacer(minLength: 8)
                 Button("关于与 7-Zip 许可") {
                     AboutWindowController.shared.show()
                 }
-                .buttonStyle(.link)
-                .font(.caption)
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5))
+                .foregroundStyle(palette.textSecondary)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 18)
+            .frame(height: 34)
+            .background(palette.windowBackground)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.windowBackground)
+    }
+
+    private func formattedRecentFileSize(for url: URL) -> String? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
+              let fileSize = values.fileSize else {
+            return nil
+        }
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: Int64(fileSize))
     }
 
     @ViewBuilder
     private var engineStatusBadge: some View {
         switch appState.engineStatus {
         case .ready:
-            Label("官方 7zz 引擎就绪（含 RAR5 解码器）", systemImage: "checkmark.seal.fill")
-                .foregroundStyle(.green)
-                .font(.caption.weight(.medium))
+            HStack(spacing: 7) {
+                LinglongIconView(kind: .verify, size: 15, color: palette.copper)
+                Text("官方 7zz 引擎就绪（含 RAR5 解码器）")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(palette.textPrimary)
+            }
         case .unavailable(let message):
-            Label(message, systemImage: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
-                .font(.caption)
+            HStack(spacing: 7) {
+                LinglongIconView(kind: .warning, size: 15, color: palette.dangerText)
+                Text(message)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(palette.dangerText)
+                    .lineLimit(1)
+            }
         }
     }
 
