@@ -100,16 +100,43 @@ struct LinglongLoadingView: View {
 
 /// Scheme B Extraction Animation 2:
 /// - In progress: maple lid lifts gently, restrained ivory file sheets rise & settle into place.
-/// - On completion (~0.75s): maple lid lowers flush onto the box as the drawer closes quietly.
-/// - Reduce Motion: static maple box with no cyclic motion.
+/// - On completion (~0.70s): maple lid lowers flush onto the box (`lidLift == 0`) as the drawer closes completely (`opening == 0`).
+/// - Reduce Motion: static maple box with no cyclic motion; lid and drawer flush immediately on completion.
 struct LinglongExtractionEmblem: View {
+    /// Minimum duration the in-progress file-settling phase is shown before switching to completion (full motion).
+    static let minimumActiveDuration: TimeInterval = 0.88
+    /// Duration for the maple lid to lower flush onto the box and the drawer to close completely.
+    static let closeDuration: TimeInterval = 0.70
+    /// Resting hold after the lid is completely flush before the progress sheet auto-dismisses.
+    static let completionRestDuration: TimeInterval = 0.60
+    /// Total completion display time covering lid close and resting hold.
+    static let completionDisplayDuration: TimeInterval = closeDuration + completionRestDuration
+    /// Auto-dismiss delay when Reduce Motion is enabled.
+    static let reducedMotionDismissDuration: TimeInterval = 0.65
+
     let progress: Double?
     let isComplete: Bool
     let isPaused: Bool
     let reduceMotion: Bool
+    var completedAt: Date? = nil
 
     @State private var startedAt = Date()
-    @State private var completedAt: Date?
+    @State private var fallbackCompletedAt: Date?
+
+    init(
+        progress: Double?,
+        isComplete: Bool,
+        isPaused: Bool,
+        reduceMotion: Bool,
+        completedAt: Date? = nil
+    ) {
+        self.progress = progress
+        self.isComplete = isComplete
+        self.isPaused = isPaused
+        self.reduceMotion = reduceMotion
+        self.completedAt = completedAt
+        self._fallbackCompletedAt = State(initialValue: isComplete ? (completedAt ?? Date()) : nil)
+    }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || (isPaused && !isComplete))) { context in
@@ -118,14 +145,16 @@ struct LinglongExtractionEmblem: View {
         .onAppear {
             startedAt = Date()
             if isComplete {
-                completedAt = Date()
+                fallbackCompletedAt = completedAt ?? fallbackCompletedAt ?? Date()
+            } else {
+                fallbackCompletedAt = nil
             }
         }
-        .onChange(of: isComplete) { _, nowComplete in
+        .onChange(of: isComplete, initial: true) { _, nowComplete in
             if nowComplete {
-                completedAt = Date()
+                fallbackCompletedAt = completedAt ?? fallbackCompletedAt ?? Date()
             } else {
-                completedAt = nil
+                fallbackCompletedAt = nil
                 startedAt = Date()
             }
         }
@@ -136,8 +165,9 @@ struct LinglongExtractionEmblem: View {
         let completionRatio: Double = {
             guard isComplete else { return 0 }
             if reduceMotion { return 1 }
-            guard let completedAt else { return 0 }
-            return AnimationCurves.clamp01(date.timeIntervalSince(completedAt) / 0.72)
+            // Never stall with the lid lifted if no completion timestamp was captured yet.
+            guard let resolvedCompletedAt = completedAt ?? fallbackCompletedAt else { return 1 }
+            return AnimationCurves.clamp01(date.timeIntervalSince(resolvedCompletedAt) / Self.closeDuration)
         }()
 
         let clampedProgress = AnimationCurves.clamp01(progress ?? 0.40)
@@ -149,22 +179,22 @@ struct LinglongExtractionEmblem: View {
 
         if reduceMotion {
             lidLift = 0
-            opening = isComplete ? 0.04 : 0.28
+            opening = isComplete ? 0 : 0.28
             settlePhase = 0
             showFiles = false
         } else if isComplete {
             let eased = AnimationCurves.easeOutCubic(completionRatio)
             lidLift = 0.80 * (1 - eased)
-            opening = 0.48 * (1 - eased) + 0.03
-            settlePhase = 0.85
-            showFiles = completionRatio < 0.28
+            opening = 0.44 * (1 - eased)
+            settlePhase = 0.88
+            showFiles = completionRatio < 0.22
         } else {
-            let intro = AnimationCurves.easeOutCubic(min(1, elapsed / 0.32))
-            let gentleBreath = isPaused ? 0 : sin(elapsed * 2.4) * 0.06
-            lidLift = (0.76 + gentleBreath) * intro
-            opening = (0.30 + clampedProgress * 0.22) * intro
-            settlePhase = isPaused ? 0.45 : (elapsed.truncatingRemainder(dividingBy: 1.45) / 1.45)
-            showFiles = intro > 0.25
+            let intro = AnimationCurves.easeOutCubic(min(1, elapsed / 0.24))
+            let gentleBreath = isPaused ? 0 : sin(elapsed * 2.4) * 0.05
+            lidLift = (0.78 + gentleBreath) * intro
+            opening = (0.30 + clampedProgress * 0.16) * intro
+            settlePhase = isPaused ? 0.45 : (elapsed.truncatingRemainder(dividingBy: 0.90) / 0.90)
+            showFiles = intro > 0.20
         }
 
         return WoodSlideBoxEmblem(

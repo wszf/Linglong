@@ -6,6 +6,7 @@ struct ExtractProgressSheet: View {
     @Bindable var viewModel: ExtractViewModel
     let archiveName: String
     var completedResult: ExtractResult? = nil
+    var completedAt: Date? = nil
     var reduceMotion: Bool = false
     var onRevealInFinder: (() -> Void)? = nil
     var onClose: (() -> Void)? = nil
@@ -28,7 +29,8 @@ struct ExtractProgressSheet: View {
                     progress: viewModel.progress.fractionCompleted,
                     isComplete: isComplete,
                     isPaused: viewModel.pendingConflict != nil,
-                    reduceMotion: reduceMotion
+                    reduceMotion: reduceMotion,
+                    completedAt: completedAt
                 )
                 .frame(width: 118, height: 100)
 
@@ -161,7 +163,11 @@ struct ExtractProgressSheet: View {
                 HStack {
                     Spacer()
                     Button("取消") {
-                        viewModel.cancelExtraction()
+                        if viewModel.isExtracting {
+                            viewModel.cancelExtraction()
+                        } else {
+                            onClose?()
+                        }
                     }
                     .buttonStyle(LinglongButtonStyle(palette: palette))
                     .keyboardShortcut(.cancelAction)

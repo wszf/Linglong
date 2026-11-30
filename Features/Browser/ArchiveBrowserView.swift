@@ -15,6 +15,8 @@ struct ArchiveBrowserView: View {
     @State private var searchFocusRequestID = 0
     @State private var isShowingExtractProgressSheet = false
     @State private var extractCompletionResult: ExtractResult?
+    @State private var extractProgressShownAt: Date?
+    @State private var extractCompletionPresentedAt: Date?
     @State private var completionDismissTask: Task<Void, Never>?
 
     private var palette: LinglongPalette {
@@ -366,29 +368,50 @@ struct ArchiveBrowserView: View {
                 completionDismissTask?.cancel()
                 completionDismissTask = nil
                 extractCompletionResult = nil
+                extractCompletionPresentedAt = nil
+                extractProgressShownAt = Date()
                 isShowingExtractProgressSheet = true
             } else if let result = session.extractVM.lastResult, session.extractVM.lastError == nil {
-                extractCompletionResult = result
                 completionDismissTask?.cancel()
-                let delayNanoseconds: UInt64 = effectiveReduceMotion ? 650_000_000 : 950_000_000
-                completionDismissTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: delayNanoseconds)
-                    guard !Task.isCancelled else { return }
-                    isShowingExtractProgressSheet = false
-                    extractCompletionResult = nil
+                if effectiveReduceMotion {
+                    extractCompletionPresentedAt = Date()
+                    extractCompletionResult = result
+                    let dismissNanoseconds = UInt64(LinglongExtractionEmblem.reducedMotionDismissDuration * 1_000_000_000)
+                    completionDismissTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: dismissNanoseconds)
+                        guard !Task.isCancelled else { return }
+                        dismissExtractProgressSheet()
+                    }
+                } else {
+                    let startedAt = extractProgressShownAt ?? Date()
+                    let elapsed = max(0, Date().timeIntervalSince(startedAt))
+                    let remainingActive = max(0, LinglongExtractionEmblem.minimumActiveDuration - elapsed)
+                    let activeNanoseconds = UInt64(remainingActive * 1_000_000_000)
+                    let completionNanoseconds = UInt64(LinglongExtractionEmblem.completionDisplayDuration * 1_000_000_000)
+                    completionDismissTask = Task { @MainActor in
+                        if activeNanoseconds > 0 {
+                            try? await Task.sleep(nanoseconds: activeNanoseconds)
+                            guard !Task.isCancelled else { return }
+                        }
+                        extractCompletionPresentedAt = Date()
+                        extractCompletionResult = result
+                        try? await Task.sleep(nanoseconds: completionNanoseconds)
+                        guard !Task.isCancelled else { return }
+                        dismissExtractProgressSheet()
+                    }
                 }
             } else {
-                completionDismissTask?.cancel()
-                completionDismissTask = nil
-                extractCompletionResult = nil
-                isShowingExtractProgressSheet = false
+                dismissExtractProgressSheet()
             }
         }
-        .sheet(isPresented: $isShowingExtractProgressSheet) {
+        .sheet(isPresented: $isShowingExtractProgressSheet, onDismiss: {
+            dismissExtractProgressSheet()
+        }) {
             ExtractProgressSheet(
                 viewModel: session.extractVM,
                 archiveName: session.archiveURL?.lastPathComponent ?? "",
                 completedResult: extractCompletionResult,
+                completedAt: extractCompletionPresentedAt,
                 reduceMotion: effectiveReduceMotion,
                 onRevealInFinder: extractCompletionResult.map { result in
                     {
@@ -399,10 +422,7 @@ struct ArchiveBrowserView: View {
                     }
                 },
                 onClose: {
-                    completionDismissTask?.cancel()
-                    completionDismissTask = nil
-                    extractCompletionResult = nil
-                    isShowingExtractProgressSheet = false
+                    dismissExtractProgressSheet()
                 }
             )
             .interactiveDismissDisabled(session.extractVM.isExtracting)
@@ -502,6 +522,15 @@ struct ArchiveBrowserView: View {
     private var canExtract: Bool {
         guard let listing = session.listing else { return false }
         return !listing.requiresPasswordToList && !session.isLoading && !session.extractVM.isExtracting
+    }
+
+    private func dismissExtractProgressSheet() {
+        completionDismissTask?.cancel()
+        completionDismissTask = nil
+        extractCompletionResult = nil
+        extractCompletionPresentedAt = nil
+        extractProgressShownAt = nil
+        isShowingExtractProgressSheet = false
     }
 
     private func encodingFallbackBanner(listing: ArchiveListing) -> some View {
