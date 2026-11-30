@@ -34,7 +34,19 @@ final class ArchiveSession: Identifiable {
     var cachedPassword: String?
     var selectedFilenameEncoding: FilenameEncoding = .auto
     var hasUserConfirmedEncoding: Bool = false
-    var currentDirectoryPath: String = ""
+    var searchQuery: String = "" {
+        didSet {
+            pruneSelectionToVisibleEntries()
+        }
+    }
+    var isSearchFieldActive: Bool = false
+    var currentDirectoryPath: String = "" {
+        didSet {
+            if currentDirectoryPath != oldValue {
+                pruneSelectionToVisibleEntries()
+            }
+        }
+    }
     var selectedEntryPaths: Set<String> = []
     var sortKey: EntrySortKey = .name
     var sortAscending: Bool = true
@@ -87,9 +99,20 @@ final class ArchiveSession: Identifiable {
         return result
     }
 
+    var isSearching: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var displayedRootNodes: [ArchiveNode] {
+        guard let listing else { return [] }
+        return listing.filteredTreeNodes(query: searchQuery)
+    }
+
     var displayedEntries: [ArchiveEntry] {
         guard let listing else { return [] }
-        let raw = listing.children(ofDirectory: currentDirectoryPath)
+        let raw = isSearching
+            ? listing.filteredSubtreeEntries(underDirectory: currentDirectoryPath, query: searchQuery)
+            : listing.children(ofDirectory: currentDirectoryPath)
         return raw.sorted { lhs, rhs in
             // Always keep folders above files
             if lhs.isDirectory != rhs.isDirectory {
@@ -145,6 +168,7 @@ final class ArchiveSession: Identifiable {
         self.volumeURLs = volumeResolution.volumeURLs
         self.errorMessage = nil
         self.isLoading = true
+        self.searchQuery = ""
         self.selectedEntryPaths = []
         self.currentDirectoryPath = ""
 
@@ -247,6 +271,17 @@ final class ArchiveSession: Identifiable {
     func reload() {
         guard let archiveURL else { return }
         open(url: archiveURL, password: cachedPassword)
+    }
+
+    func clearSearch() {
+        searchQuery = ""
+    }
+
+    func pruneSelectionToVisibleEntries() {
+        let pruned = ArchiveListing.prunedSelection(selectedEntryPaths, visibleEntries: displayedEntries)
+        if pruned != selectedEntryPaths {
+            selectedEntryPaths = pruned
+        }
     }
 
     func navigateTo(directoryPath: String) {

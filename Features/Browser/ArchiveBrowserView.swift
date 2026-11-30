@@ -9,6 +9,7 @@ struct ArchiveBrowserView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var isDropTargeted = false
     @State private var isShowingCreateSheet = false
+    @FocusState private var isSearchFieldFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,7 +25,7 @@ struct ArchiveBrowserView: View {
                     HSplitView {
                         DirectoryOutlineView(
                             rootTitle: listing.archiveURL.lastPathComponent,
-                            rootNodes: listing.rootChildren,
+                            rootNodes: session.displayedRootNodes,
                             selectedDirectoryPath: $session.currentDirectoryPath
                         )
                         .frame(minWidth: 180, idealWidth: 220, maxWidth: 340)
@@ -35,11 +36,15 @@ struct ArchiveBrowserView: View {
                             sortKey: $session.sortKey,
                             sortAscending: $session.sortAscending,
                             session: session,
+                            showRelativePathHint: session.isSearching,
                             onActivateEntry: { entry in
                                 session.activate(entry: entry)
                             },
                             onNavigateUp: {
                                 session.navigateUp()
+                            },
+                            onClearSearch: {
+                                session.clearSearch()
                             }
                         )
                         .frame(minWidth: 420)
@@ -196,6 +201,50 @@ struct ArchiveBrowserView: View {
                 }
                 .disabled(!(session.listing?.supportsFilenameEncodingSelection ?? false) || session.isLoading)
                 .help("切换 ZIP 文件名编码（7z / RAR 等自带 Unicode 格式无需切换）")
+            }
+
+            ToolbarItem(placement: .automatic) {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                    TextField("搜索文件名…", text: $session.searchQuery)
+                        .textFieldStyle(.plain)
+                        .frame(width: 150)
+                        .focused($isSearchFieldFocused)
+                        .onExitCommand {
+                            session.clearSearch()
+                            isSearchFieldFocused = false
+                        }
+                        .disabled(session.listing == nil || session.listing?.requiresPasswordToList == true)
+                    if session.isSearching {
+                        Button {
+                            session.clearSearch()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .font(.caption)
+                        }
+                        .buttonStyle(.plain)
+                        .help("清空搜索 (Esc)")
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
+                )
+            }
+        }
+        .onChange(of: isSearchFieldFocused) { _, focused in
+            session.isSearchFieldActive = focused
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .macArchiverFocusSearchField)) { _ in
+            guard session.listing != nil, session.listing?.requiresPasswordToList == false else { return }
+            if NSApp.keyWindow?.title == session.windowTitle {
+                isSearchFieldFocused = true
             }
         }
         .sheet(isPresented: $isShowingCreateSheet) {

@@ -4,15 +4,20 @@ import UniformTypeIdentifiers
 import Domain
 import ArchiveKit
 
-/// Subclass of NSTableView that forwards Return/Enter and Backspace/Cmd+Up for keyboard navigation.
+/// Subclass of NSTableView that forwards Return/Enter, Backspace/Cmd+Up, and Escape for keyboard navigation.
 final class ArchiveEntryNSTableView: NSTableView {
     var onActivateSelection: (() -> Void)?
     var onNavigateUp: (() -> Void)?
+    var onClearSearch: (() -> Bool)?
 
     override func keyDown(with event: NSEvent) {
         let keyCode = event.keyCode
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
+        // Escape (53) -> clear active search query if searching
+        if keyCode == 53, onClearSearch?() == true {
+            return
+        }
         // Return (36) or Enter (76) -> enter selected folder
         if keyCode == 36 || keyCode == 76 {
             onActivateSelection?()
@@ -148,8 +153,10 @@ struct EntryTableView: NSViewRepresentable {
     @Binding var sortKey: EntrySortKey
     @Binding var sortAscending: Bool
     let session: ArchiveSession
+    var showRelativePathHint: Bool = false
     let onActivateEntry: (ArchiveEntry) -> Void
     let onNavigateUp: () -> Void
+    var onClearSearch: () -> Void = {}
 
     private static let nameColID = NSUserInterfaceItemIdentifier("name")
     private static let sizeColID = NSUserInterfaceItemIdentifier("size")
@@ -220,6 +227,11 @@ struct EntryTableView: NSViewRepresentable {
         tableView.onNavigateUp = { [weak coordinator = context.coordinator] in
             coordinator?.parent.onNavigateUp()
         }
+        tableView.onClearSearch = { [weak coordinator = context.coordinator] in
+            guard let coordinator, coordinator.parent.showRelativePathHint else { return false }
+            coordinator.parent.onClearSearch()
+            return true
+        }
 
         context.coordinator.tableView = tableView
         scrollView.documentView = tableView
@@ -238,6 +250,7 @@ struct EntryTableView: NSViewRepresentable {
         weak var tableView: NSTableView?
 
         private var entries: [ArchiveEntry] = []
+        private var lastShowRelativePathHint = false
         private var isProgrammaticSelection = false
         private var activePromiseDelegates: [DragOutPromiseDelegate] = []
         private let dragOutResolver = DragOutPathResolver()
@@ -260,9 +273,10 @@ struct EntryTableView: NSViewRepresentable {
 
         func updateData(entries newEntries: [ArchiveEntry], selectedPaths: Set<String>) {
             guard let tableView else { return }
-            let dataChanged = (newEntries != entries)
+            let dataChanged = (newEntries != entries) || (parent.showRelativePathHint != lastShowRelativePathHint)
             if dataChanged {
                 self.entries = newEntries
+                self.lastShowRelativePathHint = parent.showRelativePathHint
                 isProgrammaticSelection = true
                 tableView.reloadData()
                 isProgrammaticSelection = false
@@ -399,7 +413,7 @@ struct EntryTableView: NSViewRepresentable {
                 cell = NameCellView()
                 cell.identifier = id
             }
-            cell.configure(entry: entry)
+            cell.configure(entry: entry, showRelativePathHint: parent.showRelativePathHint)
             return cell
         }
 
@@ -483,8 +497,28 @@ private final class NameCellView: NSTableCellView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(entry: ArchiveEntry) {
-        titleField.stringValue = entry.name
+    func configure(entry: ArchiveEntry, showRelativePathHint: Bool = false) {
+        if showRelativePathHint && !entry.parentPath.isEmpty {
+            let attr = NSMutableAttributedString(
+                string: entry.name,
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
+                    .foregroundColor: NSColor.labelColor,
+                ]
+            )
+            attr.append(NSAttributedString(
+                string: "  (\(entry.parentPath))",
+                attributes: [
+                    .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                    .foregroundColor: NSColor.secondaryLabelColor,
+                ]
+            ))
+            titleField.attributedStringValue = attr
+        } else {
+            titleField.stringValue = entry.name
+            titleField.textColor = .labelColor
+            titleField.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        }
         lockImageView.isHidden = !entry.encrypted
 
         if entry.isDirectory {

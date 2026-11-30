@@ -1,6 +1,10 @@
 import SwiftUI
 import AppKit
 
+extension Notification.Name {
+    static let macArchiverFocusSearchField = Notification.Name("com.wszf.MacArchiver.focusSearchField")
+}
+
 @main
 struct MacArchiverApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -45,6 +49,12 @@ struct MacArchiverApp: App {
             }
             CommandGroup(replacing: .newItem) {
                 FileMenuCommands(appState: appState)
+            }
+            CommandGroup(after: .textEditing) {
+                Button("查找…") {
+                    NotificationCenter.default.post(name: .macArchiverFocusSearchField, object: nil)
+                }
+                .keyboardShortcut("f", modifiers: .command)
             }
         }
 

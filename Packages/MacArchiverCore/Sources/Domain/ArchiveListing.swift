@@ -128,6 +128,66 @@ public struct ArchiveListing: Sendable, Equatable {
             }
     }
 
+    /// Flat case-insensitive substring search within `dirPath`'s subtree against decoded display paths (D7).
+    /// When `query` is empty, falls back to direct children of `dirPath`.
+    public func filteredSubtreeEntries(underDirectory dirPath: String, query: String) -> [ArchiveEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return children(ofDirectory: dirPath)
+        }
+
+        let normalizedDir = dirPath.isEmpty ? "" : ArchiveEntry.normalizePath(dirPath)
+        let prefix = normalizedDir.isEmpty ? "" : normalizedDir + "/"
+
+        return entries
+            .filter { entry in
+                if !prefix.isEmpty && !entry.path.hasPrefix(prefix) {
+                    return false
+                }
+                return entry.path.localizedCaseInsensitiveContains(trimmed)
+            }
+            .sorted { lhs, rhs in
+                if lhs.isDirectory != rhs.isDirectory {
+                    return lhs.isDirectory && !rhs.isDirectory
+                }
+                return lhs.path.localizedStandardCompare(rhs.path) == .orderedAscending
+            }
+    }
+
+    /// Filters `rootChildren` tree so directories are retained whenever they or any descendant match `query` (D7).
+    public func filteredTreeNodes(query: String) -> [ArchiveNode] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return rootChildren
+        }
+
+        func filterNode(_ node: ArchiveNode) -> ArchiveNode? {
+            let filteredChildren = node.children.compactMap(filterNode)
+            let selfMatches = node.path.localizedCaseInsensitiveContains(trimmed)
+            if selfMatches || !filteredChildren.isEmpty {
+                return ArchiveNode(
+                    path: node.path,
+                    name: node.name,
+                    entry: node.entry,
+                    children: filteredChildren
+                )
+            }
+            return nil
+        }
+
+        return rootChildren.compactMap(filterNode)
+    }
+
+    /// Removes any selected entry paths that are no longer present in `visibleEntries` (D7).
+    public static func prunedSelection(
+        _ selection: Set<String>,
+        visibleEntries: [ArchiveEntry]
+    ) -> Set<String> {
+        guard !selection.isEmpty else { return [] }
+        let visiblePaths = Set(visibleEntries.map(\.path))
+        return selection.intersection(visiblePaths)
+    }
+
     /// Ensure missing parent directories are synthesized so tree navigation is always complete.
     private static func ensureIntermediateDirectories(for entries: [ArchiveEntry]) -> [ArchiveEntry] {
         var existingByPath: [String: ArchiveEntry] = [:]
