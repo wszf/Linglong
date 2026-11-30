@@ -50,7 +50,7 @@ struct ArchiveBrowserView: View {
                             )
                         }
                         .background(palette.sidebarBackground)
-                        .frame(minWidth: 185, idealWidth: 214, maxWidth: 340)
+                        .frame(minWidth: 180, idealWidth: 204, maxWidth: 340)
 
                         EntryTableView(
                             entries: session.displayedEntries,

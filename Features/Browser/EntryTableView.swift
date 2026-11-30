@@ -186,7 +186,7 @@ struct EntryTableView: NSViewRepresentable {
     var onClearSearch: () -> Void = {}
     var onToggleQuickLook: () -> Void = {}
 
-    private static let nameColID = NSUserInterfaceItemIdentifier("name")
+    fileprivate static let nameColID = NSUserInterfaceItemIdentifier("name")
     private static let sizeColID = NSUserInterfaceItemIdentifier("size")
     private static let packedColID = NSUserInterfaceItemIdentifier("packedSize")
     private static let modifiedColID = NSUserInterfaceItemIdentifier("modified")
@@ -196,7 +196,7 @@ struct EntryTableView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = AutoFittingTableScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
@@ -220,28 +220,32 @@ struct EntryTableView: NSViewRepresentable {
 
         let nameCol = NSTableColumn(identifier: Self.nameColID)
         nameCol.title = "名称"
-        nameCol.width = 300
+        nameCol.width = 260
         nameCol.minWidth = 140
+        nameCol.resizingMask = [.autoresizingMask, .userResizingMask]
         nameCol.sortDescriptorPrototype = NSSortDescriptor(key: EntrySortKey.name.rawValue, ascending: true)
 
         let sizeCol = NSTableColumn(identifier: Self.sizeColID)
         sizeCol.title = "原始大小"
-        sizeCol.width = 100
-        sizeCol.minWidth = 75
+        sizeCol.width = 88
+        sizeCol.minWidth = 76
+        sizeCol.resizingMask = .userResizingMask
         sizeCol.headerCell.alignment = .right
         sizeCol.sortDescriptorPrototype = NSSortDescriptor(key: EntrySortKey.size.rawValue, ascending: true)
 
         let packedCol = NSTableColumn(identifier: Self.packedColID)
         packedCol.title = "压缩后大小"
-        packedCol.width = 105
-        packedCol.minWidth = 80
+        packedCol.width = 96
+        packedCol.minWidth = 84
+        packedCol.resizingMask = .userResizingMask
         packedCol.headerCell.alignment = .right
         packedCol.sortDescriptorPrototype = NSSortDescriptor(key: EntrySortKey.packedSize.rawValue, ascending: true)
 
         let modCol = NSTableColumn(identifier: Self.modifiedColID)
         modCol.title = "修改时间"
-        modCol.width = 155
-        modCol.minWidth = 120
+        modCol.width = 150
+        modCol.minWidth = 138
+        modCol.resizingMask = .userResizingMask
         modCol.sortDescriptorPrototype = NSSortDescriptor(key: EntrySortKey.modified.rawValue, ascending: true)
 
         tableView.addTableColumn(nameCol)
@@ -278,6 +282,9 @@ struct EntryTableView: NSViewRepresentable {
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.updateData(entries: entries, selectedPaths: selectedPaths)
+        if let autoScroll = nsView as? AutoFittingTableScrollView {
+            autoScroll.fitFlexibleColumnIfNeeded()
+        }
     }
 
     @MainActor
@@ -629,5 +636,46 @@ private final class LinglongBadgePill: NSView {
         LinglongNSColors.copperBorder.setStroke()
         path.lineWidth = 0.65
         path.stroke()
+    }
+}
+
+/// Scroll view that fits the flexible `name` column to the visible clip-view width on initial layout
+/// and whenever the container width changes, without overriding manual user column resizing.
+private final class AutoFittingTableScrollView: NSScrollView {
+    private var lastFittedWidth: CGFloat = 0
+    private var isFittingColumns = false
+
+    override func layout() {
+        super.layout()
+        fitFlexibleColumnIfNeeded()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        fitFlexibleColumnIfNeeded()
+    }
+
+    func fitFlexibleColumnIfNeeded() {
+        guard !isFittingColumns, let tableView = documentView as? NSTableView else { return }
+        let availableWidth = contentView.bounds.width
+        guard availableWidth > 1, abs(availableWidth - lastFittedWidth) > 0.5 else { return }
+
+        isFittingColumns = true
+        defer { isFittingColumns = false }
+        lastFittedWidth = availableWidth
+
+        guard let nameCol = tableView.tableColumn(withIdentifier: EntryTableView.nameColID) else {
+            tableView.sizeToFit()
+            return
+        }
+        let spacing = tableView.intercellSpacing.width
+        let otherColumnsWidth = tableView.tableColumns
+            .filter { $0 !== nameCol }
+            .reduce(CGFloat(0)) { $0 + $1.width + spacing }
+        let targetNameWidth = max(nameCol.minWidth, floor(availableWidth - otherColumnsWidth - spacing))
+        if abs(nameCol.width - targetNameWidth) > 0.5 {
+            nameCol.width = targetNameWidth
+        }
+        tableView.tile()
     }
 }
