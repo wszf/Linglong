@@ -32,9 +32,22 @@ public struct ArchiveListing: Sendable, Equatable {
     public let totalPackedSize: UInt64?
     public let isSolid: Bool
     public let usesCompressedTarPipeline: Bool
+    public let selectedEncoding: FilenameEncoding
+    public let resolvedEncoding: FilenameEncoding
+    public let usedFallbackEncoding: Bool
+    public let supportsFilenameEncodingSelection: Bool
+    public let looksGarbled: Bool
 
     public var isMultiVolume: Bool {
         volumeURLs.count > 1
+    }
+
+    /// True when at least one non-synthetic entry has a decoded path that differs from 7zz's raw path,
+    /// requiring staging remapping on extraction and drag-out.
+    public var hasEncodedPathRemapping: Bool {
+        entries.contains { entry in
+            !entry.isSynthetic && entry.rawFileNameBytes != nil && entry.path != entry.rawPath
+        }
     }
 
     public init(
@@ -44,7 +57,12 @@ public struct ArchiveListing: Sendable, Equatable {
         requiresPasswordToList: Bool = false,
         isSolid: Bool = false,
         usesCompressedTarPipeline: Bool = false,
-        volumeURLs: [URL]? = nil
+        volumeURLs: [URL]? = nil,
+        selectedEncoding: FilenameEncoding = .auto,
+        resolvedEncoding: FilenameEncoding = .utf8,
+        usedFallbackEncoding: Bool = false,
+        supportsFilenameEncodingSelection: Bool = false,
+        looksGarbled: Bool = false
     ) {
         self.archiveURL = archiveURL
         self.volumeURLs = (volumeURLs?.isEmpty == false) ? volumeURLs! : [archiveURL]
@@ -52,6 +70,11 @@ public struct ArchiveListing: Sendable, Equatable {
         self.requiresPasswordToList = requiresPasswordToList
         self.isSolid = isSolid
         self.usesCompressedTarPipeline = usesCompressedTarPipeline
+        self.selectedEncoding = selectedEncoding
+        self.resolvedEncoding = resolvedEncoding
+        self.usedFallbackEncoding = usedFallbackEncoding
+        self.supportsFilenameEncodingSelection = supportsFilenameEncodingSelection
+        self.looksGarbled = looksGarbled
 
         let completedEntries = Self.ensureIntermediateDirectories(for: entries)
         self.entries = completedEntries

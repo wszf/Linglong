@@ -5,6 +5,11 @@ struct ExtractOptionsSheet: View {
     @Bindable var viewModel: ExtractViewModel
     let archiveName: String
     let selectedCount: Int
+    var showEncodingWarning: Bool = false
+    var currentEncoding: FilenameEncoding = .auto
+    var resolvedEncoding: FilenameEncoding = .utf8
+    var sampleEntryNames: [String] = []
+    var onSelectEncoding: ((FilenameEncoding) -> Void)? = nil
     let onConfirm: () -> Void
 
     var body: some View {
@@ -15,6 +20,38 @@ struct ExtractOptionsSheet: View {
             Text("来源：\(archiveName)")
                 .font(.callout)
                 .foregroundStyle(.secondary)
+
+            if showEncodingWarning {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("部分文件名可能存在编码不确定或乱码（当前：\(resolvedEncoding.shortName)）", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.orange)
+                    if !sampleEntryNames.isEmpty {
+                        Text("预览：\(sampleEntryNames.joined(separator: "、"))")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    HStack {
+                        Text("切换文件名编码：")
+                            .font(.caption)
+                        Menu(currentEncoding == .auto ? "自动 (\(resolvedEncoding.shortName))" : currentEncoding.displayName) {
+                            ForEach(FilenameEncoding.allCases) { enc in
+                                Button(enc.displayName) {
+                                    onSelectEncoding?(enc)
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+                        Spacer()
+                        Text("可直接点「开始解压」按当前显示解压")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(10)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+            }
 
             Divider()
 

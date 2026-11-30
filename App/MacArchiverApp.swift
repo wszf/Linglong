@@ -44,6 +44,10 @@ struct MacArchiverApp: App {
                 FileMenuCommands(appState: appState)
             }
         }
+
+        Settings {
+            SettingsView(settings: appState.settings)
+        }
     }
 }
 

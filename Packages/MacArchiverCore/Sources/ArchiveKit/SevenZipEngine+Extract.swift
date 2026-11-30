@@ -52,9 +52,9 @@ extension SevenZipEngine {
             listing = fetched
         }
 
-        // 2. Full static PathGuard validation BEFORE extracting anything (PLAN.md §4.2)
+        // 2. PathGuard Pass 1 (raw 7zz paths) BEFORE extracting anything to staging (PLAN.md §4.2 + D3)
         let pathGuard = PathGuard()
-        try pathGuard.validate(entries: listing.entries, allowLinks: true)
+        try pathGuard.validateRawPaths(entries: listing.entries, allowLinks: true)
 
         // 3. Determine required uncompressed bytes & check available disk space
         let targetEntries = resolveSelectedEntries(in: listing, selectedPaths: request.selectedEntryPaths)
@@ -79,13 +79,39 @@ extension SevenZipEngine {
 
         try Task.checkCancellation()
 
-        // 5. Post-extract lstat + readlink verification on staging tree
+        // 5. Post-extract lstat + readlink verification on raw staging tree
         let mover = StagingMover()
         try mover.verifyStagingTree(at: stagingDir.url)
 
+        // 5.5 PathGuard Pass 2 on decoded paths BEFORE moving to destination (D3),
+        // plus staging path remapping when ZIP filenames were decoded from a legacy codepage.
+        try pathGuard.validateDecodedPaths(entries: targetEntries, allowLinks: true)
+
+        let remappedDir: PrivateTempDirectory?
+        let sourceRootForDestination: URL
+        if listing.hasEncodedPathRemapping {
+            let remapped = try PrivateTempDirectory(prefix: "remap")
+            do {
+                try mover.remapVerifiedStagingTree(
+                    from: stagingDir.url,
+                    to: remapped.url,
+                    entries: targetEntries
+                )
+            } catch {
+                remapped.cleanup()
+                throw error
+            }
+            remappedDir = remapped
+            sourceRootForDestination = remapped.url
+        } else {
+            remappedDir = nil
+            sourceRootForDestination = stagingDir.url
+        }
+        defer { remappedDir?.cleanup() }
+
         // 6. Move verified items into user's destination according to overwritePolicy
         let count = try await mover.moveVerifiedTree(
-            from: stagingDir.url,
+            from: sourceRootForDestination,
             to: request.destinationURL,
             overwritePolicy: request.overwritePolicy,
             conflictHandler: conflictHandler
@@ -114,11 +140,13 @@ extension SevenZipEngine {
         let entryURL = volumeSet.entryVolumeURL
 
         let pathGuard = PathGuard()
-        try pathGuard.validate(entries: listing.entries, allowLinks: true)
+        try pathGuard.validateRawPaths(entries: listing.entries, allowLinks: true)
 
         let targetEntries: [ArchiveEntry]? = selectedEntryPaths.map {
             resolveSelectedEntries(in: listing, selectedPaths: $0)
         }
+        let entriesForRemap = targetEntries ?? listing.entries
+        try pathGuard.validateDecodedPaths(entries: entriesForRemap, allowLinks: true)
 
         let stagingDir = try PrivateTempDirectory(prefix: "stage")
         do {
@@ -133,6 +161,22 @@ extension SevenZipEngine {
             )
             let mover = StagingMover()
             try mover.verifyStagingTree(at: stagingDir.url)
+
+            if listing.hasEncodedPathRemapping {
+                let remappedDir = try PrivateTempDirectory(prefix: "stage_remap")
+                do {
+                    try mover.remapVerifiedStagingTree(
+                        from: stagingDir.url,
+                        to: remappedDir.url,
+                        entries: entriesForRemap
+                    )
+                    stagingDir.cleanup()
+                    return remappedDir
+                } catch {
+                    remappedDir.cleanup()
+                    throw error
+                }
+            }
             return stagingDir
         } catch {
             stagingDir.cleanup()

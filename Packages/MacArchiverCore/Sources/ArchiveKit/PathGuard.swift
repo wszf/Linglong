@@ -11,12 +11,40 @@ public struct PathGuard: Sendable {
         entries: [ArchiveEntry],
         allowLinks: Bool = true
     ) throws {
+        try validateRawPaths(entries: entries, allowLinks: allowLinks)
+        try validateDecodedPaths(entries: entries, allowLinks: allowLinks)
+    }
+
+    /// Pass 1 (before 7zz extracts into staging): validates raw paths reported by 7zz.
+    public func validateRawPaths(
+        entries: [ArchiveEntry],
+        allowLinks: Bool = true
+    ) throws {
+        try validateEntries(entries, useDecodedPath: false, allowLinks: allowLinks)
+    }
+
+    /// Pass 2 (before moving staging items into destination): validates decoded paths after encoding conversion,
+    /// catching any `..`, absolute paths, NULs, drive letters, or APFS case-insensitive symlink collisions.
+    public func validateDecodedPaths(
+        entries: [ArchiveEntry],
+        allowLinks: Bool = true
+    ) throws {
+        try validateEntries(entries, useDecodedPath: true, allowLinks: allowLinks)
+    }
+
+    private func validateEntries(
+        _ entries: [ArchiveEntry],
+        useDecodedPath: Bool,
+        allowLinks: Bool
+    ) throws {
         // Track all symbolic link paths in lowercased form to catch APFS case-insensitive collisions (e.g. Sub vs sub).
         var symlinkPathsLower: Set<String> = []
         var nonSyntheticEntries: [ArchiveEntry] = []
 
         for entry in entries {
-            try validateRelativePath(entry.rawPath, normalized: entry.path)
+            let candidateRaw = useDecodedPath ? entry.path : entry.rawPath
+            let candidateNormalized = useDecodedPath ? entry.path : ArchiveEntry.normalizePath(entry.rawPath)
+            try validateRelativePath(candidateRaw, normalized: candidateNormalized)
 
             if !entry.isSynthetic {
                 nonSyntheticEntries.append(entry)
@@ -25,29 +53,29 @@ public struct PathGuard: Sendable {
             if entry.isSymbolicLink {
                 guard allowLinks else {
                     throw ArchiveError.unsafePath(
-                        path: entry.path,
+                        path: candidateNormalized,
                         reason: "直解降级模式禁止包含符号链接条目"
                     )
                 }
                 if let target = entry.symbolicLinkTarget {
                     try validateLinkTarget(
-                        entryPath: entry.path,
+                        entryPath: candidateNormalized,
                         target: target,
                         kind: "符号链接"
                     )
                 }
-                symlinkPathsLower.insert(entry.path.lowercased())
+                symlinkPathsLower.insert(candidateNormalized.lowercased())
             }
 
             if entry.isHardLink {
                 guard allowLinks else {
                     throw ArchiveError.unsafePath(
-                        path: entry.path,
+                        path: candidateNormalized,
                         reason: "直解降级模式禁止包含硬链接条目"
                     )
                 }
                 if let target = entry.hardLinkTarget {
-                    try validateHardLinkTarget(entryPath: entry.path, target: target)
+                    try validateHardLinkTarget(entryPath: candidateNormalized, target: target)
                 }
             }
         }
@@ -56,14 +84,15 @@ public struct PathGuard: Sendable {
         // If ANY entry has a parent directory prefix that matches a symlink entry, reject the entire extraction.
         if !symlinkPathsLower.isEmpty {
             for entry in nonSyntheticEntries {
-                let components = entry.path.split(separator: "/", omittingEmptySubsequences: true)
+                let candidatePath = useDecodedPath ? entry.path : ArchiveEntry.normalizePath(entry.rawPath)
+                let components = candidatePath.split(separator: "/", omittingEmptySubsequences: true)
                 if components.count > 1 {
                     var prefix = ""
                     for comp in components.dropLast() {
                         prefix = prefix.isEmpty ? String(comp) : "\(prefix)/\(comp)"
                         if symlinkPathsLower.contains(prefix.lowercased()) {
                             throw ArchiveError.unsafePath(
-                                path: entry.path,
+                                path: candidatePath,
                                 reason: "路径经过符号链接「\(prefix)」，存在两段式符号链接穿越风险"
                             )
                         }

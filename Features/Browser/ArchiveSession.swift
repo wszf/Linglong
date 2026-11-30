@@ -20,6 +20,7 @@ final class ArchiveSession: Identifiable {
 
     let id: UUID
     let engine: SevenZipEngine?
+    let settings: AppSettingsStore
     let extractVM = ExtractViewModel()
     let testVM = TestArchiveViewModel()
     let passwordPrompt = PasswordPromptController()
@@ -28,6 +29,8 @@ final class ArchiveSession: Identifiable {
     private(set) var volumeURLs: [URL] = []
     private(set) var listing: ArchiveListing?
     var cachedPassword: String?
+    var selectedFilenameEncoding: FilenameEncoding = .auto
+    var hasUserConfirmedEncoding: Bool = false
     var currentDirectoryPath: String = ""
     var selectedEntryPaths: Set<String> = []
     var sortKey: EntrySortKey = .name
@@ -44,9 +47,10 @@ final class ArchiveSession: Identifiable {
     private var activeDragOutCount = 0
     private var activeTask: Task<Void, Never>?
 
-    init(id: UUID = UUID(), engine: SevenZipEngine?) {
+    init(id: UUID = UUID(), engine: SevenZipEngine?, settings: AppSettingsStore = AppSettingsStore()) {
         self.id = id
         self.engine = engine
+        self.settings = settings
         self.requestPasswordForDragOut = { [weak self] entryPath, wasWrong in
             guard let self, let url = self.archiveURL else { return nil }
             let message = wasWrong
@@ -131,6 +135,8 @@ final class ArchiveSession: Identifiable {
 
         if archiveURL != standardized {
             cachedPassword = nil
+            selectedFilenameEncoding = .auto
+            hasUserConfirmedEncoding = false
         }
         self.archiveURL = standardized
         self.volumeURLs = volumeResolution.volumeURLs
@@ -148,12 +154,16 @@ final class ArchiveSession: Identifiable {
         }
 
         let initialPassword = password ?? cachedPassword
+        let desiredEncoding = selectedFilenameEncoding
+        let fallbackEncoding = settings.defaultFallbackEncoding
         activeTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let (result, usedPassword) = try await engine.listWithPasswordRetry(
                     url: standardized,
                     initialPassword: initialPassword,
+                    filenameEncoding: desiredEncoding,
+                    fallbackEncoding: fallbackEncoding,
                     passwordProvider: { [weak self] ctx in
                         guard let self else { return nil }
                         return await self.passwordPrompt.requestPassword(context: ctx)
@@ -187,6 +197,43 @@ final class ArchiveSession: Identifiable {
                 self.errorMessage = error.localizedDescription
             }
         }
+    }
+
+    var needsGarbledEncodingWarningBeforeExtract: Bool {
+        guard let listing else { return false }
+        return listing.supportsFilenameEncodingSelection && listing.looksGarbled && !hasUserConfirmedEncoding
+    }
+
+    var encodingMenuLabel: String {
+        guard let listing, listing.supportsFilenameEncodingSelection else {
+            return "编码：Unicode"
+        }
+        if listing.selectedEncoding == .auto {
+            return "编码：自动 (\(listing.resolvedEncoding.shortName))"
+        }
+        return "编码：\(listing.selectedEncoding.shortName)"
+    }
+
+    /// Re-decodes current ZIP listing immediately in memory without re-running 7zz.
+    /// Strict no-op for non-ZIP formats (7z / RAR / RAR5 / etc.).
+    func selectFilenameEncoding(_ encoding: FilenameEncoding) {
+        guard let currentListing = listing, currentListing.supportsFilenameEncodingSelection else {
+            return
+        }
+        selectedFilenameEncoding = encoding
+        hasUserConfirmedEncoding = true
+
+        let updated = SevenZipEngine.redecode(
+            listing: currentListing,
+            encoding: encoding,
+            fallbackEncoding: settings.defaultFallbackEncoding
+        )
+        self.listing = updated
+
+        if !currentDirectoryPath.isEmpty && updated.entriesByPath[currentDirectoryPath] == nil {
+            currentDirectoryPath = ""
+        }
+        selectedEntryPaths = selectedEntryPaths.filter { updated.entriesByPath[$0] != nil }
     }
 
     func unlockEncryptedArchive() {

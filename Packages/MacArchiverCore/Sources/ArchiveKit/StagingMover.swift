@@ -42,6 +42,103 @@ public struct StagingMover: Sendable {
         try walkAndVerify(directory: canonicalRoot, root: canonicalRoot, relativePrefix: "")
     }
 
+    /// Locates an item extracted by 7zz inside `stagingRoot` using `rawPath`.
+    /// First tries `/` path components preserving literal `\` (how 7zz 26.05 extracts Shift-JIS/GBK `0x5C` names on APFS),
+    /// then falls back to splitting on both `/` and `\` in case 7zz treated `0x5C` as a directory separator.
+    public func locateRawStagedItem(in stagingRoot: URL, rawPath: String) -> URL? {
+        let trimmedSlash = rawPath.hasSuffix("/") ? String(rawPath.dropLast()) : rawPath
+        let slashParts = trimmedSlash.split(separator: "/", omittingEmptySubsequences: true)
+        if !slashParts.isEmpty {
+            let direct = slashParts.reduce(stagingRoot) { $0.appendingPathComponent(String($1)) }
+            var st = stat()
+            if Darwin.lstat(direct.path, &st) == 0 {
+                return direct
+            }
+        }
+
+        let unified = ArchiveEntry.normalizePath(rawPath)
+        let unifiedParts = unified.split(separator: "/", omittingEmptySubsequences: true)
+        if !unifiedParts.isEmpty {
+            let splitURL = unifiedParts.reduce(stagingRoot) { $0.appendingPathComponent(String($1)) }
+            var st = stat()
+            if Darwin.lstat(splitURL.path, &st) == 0 {
+                return splitURL
+            }
+        }
+        return nil
+    }
+
+    /// Remaps verified extracted items from `<rawStagingRoot>/<rawPath>` into `<remappedRoot>/<decodedPath>`
+    /// (handling GBK/Shift-JIS/Big5 re-decoded paths and `0x5C` trail-byte artifacts), cleans up empty leftover
+    /// directories in `rawStagingRoot`, and re-verifies `remappedRoot` with `verifyStagingTree`.
+    public func remapVerifiedStagingTree(
+        from rawStagingRoot: URL,
+        to remappedRoot: URL,
+        entries: [ArchiveEntry]
+    ) throws {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: remappedRoot.path) {
+            try fm.createDirectory(at: remappedRoot, withIntermediateDirectories: true)
+        }
+
+        let nonSynthetic = entries.filter { !$0.isSynthetic }
+        let fileEntries = nonSynthetic.filter { !$0.isDirectory }
+        let dirEntries = nonSynthetic.filter { $0.isDirectory }
+
+        // 1. Move files and symlinks from their raw 7zz staging path to their decoded path
+        for entry in fileEntries {
+            guard let srcURL = locateRawStagedItem(in: rawStagingRoot, rawPath: entry.rawPath) else {
+                continue
+            }
+            let dstParts = entry.path.split(separator: "/", omittingEmptySubsequences: true)
+            guard !dstParts.isEmpty else { continue }
+            let dstURL = dstParts.reduce(remappedRoot) { $0.appendingPathComponent(String($1)) }
+            let dstParent = dstURL.deletingLastPathComponent()
+            if !fm.fileExists(atPath: dstParent.path) {
+                try fm.createDirectory(at: dstParent, withIntermediateDirectories: true)
+            }
+            var dstStat = stat()
+            if Darwin.lstat(dstURL.path, &dstStat) == 0 {
+                let isLink = (dstStat.st_mode & S_IFMT) == S_IFLNK
+                try removeDestinationSafely(at: dstURL, isSymlink: isLink)
+            }
+            try moveOrCopyItem(from: srcURL, to: dstURL)
+        }
+
+        // 2. Materialize explicit directory entries (preserving empty directories)
+        for dir in dirEntries {
+            let dstParts = dir.path.split(separator: "/", omittingEmptySubsequences: true)
+            guard !dstParts.isEmpty else { continue }
+            let dstURL = dstParts.reduce(remappedRoot) { $0.appendingPathComponent(String($1)) }
+            if !fm.fileExists(atPath: dstURL.path) {
+                try fm.createDirectory(at: dstURL, withIntermediateDirectories: true)
+            }
+        }
+
+        // 3. Clean up any empty directories left behind in rawStagingRoot (e.g. from 0x5C split paths)
+        pruneEmptyDirectories(under: rawStagingRoot)
+
+        // 4. Re-verify the remapped tree with lstat/readlink before anything reaches user destination
+        try verifyStagingTree(at: remappedRoot)
+    }
+
+    private func pruneEmptyDirectories(under directory: URL) {
+        let fm = FileManager.default
+        guard let children = try? fm.contentsOfDirectory(atPath: directory.path) else { return }
+        for child in children {
+            let childURL = directory.appendingPathComponent(child)
+            var st = stat()
+            guard Darwin.lstat(childURL.path, &st) == 0,
+                  (st.st_mode & S_IFMT) == S_IFDIR else {
+                continue
+            }
+            pruneEmptyDirectories(under: childURL)
+            if let remaining = try? fm.contentsOfDirectory(atPath: childURL.path), remaining.isEmpty {
+                try? fm.removeItem(at: childURL)
+            }
+        }
+    }
+
     private func walkAndVerify(directory: URL, root: URL, relativePrefix: String) throws {
         let entries: [String]
         do {

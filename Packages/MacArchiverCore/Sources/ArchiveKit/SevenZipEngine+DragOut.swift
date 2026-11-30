@@ -29,12 +29,21 @@ public struct DragOutPathResolver: Sendable {
         return UTType.data.identifier
     }
 
-    /// Exact path inside staging where 7zz extracted `entry` (preserving archive-internal relative hierarchy).
+    /// Exact path inside staging where the extracted item lives.
+    /// Uses decoded `entry.path` (which `extractToVerifiedStaging` already remapped when needed),
+    /// with fallback to `StagingMover.locateRawStagedItem` using `entry.rawPath`.
     public func stagedItemURL(in stagingRoot: URL, for entry: ArchiveEntry) -> URL {
         let components = entry.path.split(separator: "/", omittingEmptySubsequences: true)
-        return components.reduce(stagingRoot) { partial, part in
+        let decodedURL = components.reduce(stagingRoot) { partial, part in
             partial.appendingPathComponent(String(part))
         }
+        if FileManager.default.fileExists(atPath: decodedURL.path) {
+            return decodedURL
+        }
+        if let rawURL = StagingMover().locateRawStagedItem(in: stagingRoot, rawPath: entry.rawPath) {
+            return rawURL
+        }
+        return decodedURL
     }
 }
 

@@ -159,6 +159,7 @@ public struct TechnicalListParser: Sendable {
         let symLink = nonEmpty(block["Symbolic Link"])
         let hardLink = nonEmpty(block["Hard Link"])
         let posixMode = parsePosixMode(from: modeField) ?? parsePosixMode(from: attrs)
+        let localHeaderOffset = block["Offset"].flatMap { UInt64($0.trimmingCharacters(in: .whitespaces)) }
 
         return ArchiveEntry(
             path: normalizedPath,
@@ -174,7 +175,8 @@ public struct TechnicalListParser: Sendable {
             posixMode: posixMode,
             symbolicLinkTarget: symLink,
             hardLinkTarget: hardLink,
-            isSynthetic: false
+            isSynthetic: false,
+            localHeaderOffset: localHeaderOffset
         )
     }
 

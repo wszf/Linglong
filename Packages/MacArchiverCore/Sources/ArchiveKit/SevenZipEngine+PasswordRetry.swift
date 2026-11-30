@@ -34,6 +34,8 @@ extension SevenZipEngine {
     public func listWithPasswordRetry(
         url: URL,
         initialPassword: String? = nil,
+        filenameEncoding: FilenameEncoding = .auto,
+        fallbackEncoding: FilenameEncoding = .gb18030,
         passwordProvider: PasswordProvider
     ) async throws -> (listing: ArchiveListing, passwordUsed: String?) {
         var currentPassword = initialPassword
@@ -41,7 +43,12 @@ extension SevenZipEngine {
         while true {
             try Task.checkCancellation()
             do {
-                let listing = try await list(url: url, password: currentPassword)
+                let listing = try await list(
+                    url: url,
+                    password: currentPassword,
+                    filenameEncoding: filenameEncoding,
+                    fallbackEncoding: fallbackEncoding
+                )
                 if listing.requiresPasswordToList {
                     let ctx = PasswordPromptContext(
                         archiveURL: url,

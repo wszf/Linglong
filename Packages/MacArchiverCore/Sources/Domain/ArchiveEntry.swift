@@ -23,6 +23,14 @@ public struct ArchiveEntry: Identifiable, Sendable, Equatable, Hashable {
     public let hardLinkTarget: String?
     /// True if synthesized as a missing intermediate directory node.
     public let isSynthetic: Bool
+    /// Local file header byte offset reported by `7zz l -slt` (for exact ZIP Central Directory alignment).
+    public let localHeaderOffset: UInt64?
+    /// Lossless raw filename bytes read from ZIP Central Directory (for live re-decoding without re-running 7zz).
+    public let rawFileNameBytes: Data?
+    /// True when the entry already carries definitive Unicode metadata (ASCII, bit 11 UTF-8 flag, or `0x7075`).
+    public let isUTF8Filename: Bool
+    /// Verified UTF-8 path from Info-ZIP `0x7075` extra field, if present.
+    public let unicodePathOverride: String?
 
     public init(
         path: String,
@@ -38,7 +46,11 @@ public struct ArchiveEntry: Identifiable, Sendable, Equatable, Hashable {
         posixMode: UInt32? = nil,
         symbolicLinkTarget: String? = nil,
         hardLinkTarget: String? = nil,
-        isSynthetic: Bool = false
+        isSynthetic: Bool = false,
+        localHeaderOffset: UInt64? = nil,
+        rawFileNameBytes: Data? = nil,
+        isUTF8Filename: Bool = true,
+        unicodePathOverride: String? = nil
     ) {
         let normalized = Self.normalizePath(path)
         self.path = normalized
@@ -62,6 +74,39 @@ public struct ArchiveEntry: Identifiable, Sendable, Equatable, Hashable {
         self.symbolicLinkTarget = symbolicLinkTarget
         self.hardLinkTarget = hardLinkTarget
         self.isSynthetic = isSynthetic
+        self.localHeaderOffset = localHeaderOffset
+        self.rawFileNameBytes = rawFileNameBytes
+        self.isUTF8Filename = isUTF8Filename
+        self.unicodePathOverride = unicodePathOverride
+    }
+
+    /// Returns a copy with an updated decoded display/destination `path`, strictly preserving `rawPath` for 7zz.
+    public func withDecodedPath(
+        _ decodedPath: String,
+        rawFileNameBytes: Data? = nil,
+        isUTF8Filename: Bool? = nil,
+        unicodePathOverride: String? = nil
+    ) -> ArchiveEntry {
+        ArchiveEntry(
+            path: decodedPath,
+            rawPath: self.rawPath,
+            isDirectory: self.isDirectory,
+            uncompressedSize: self.uncompressedSize,
+            packedSize: self.packedSize,
+            modified: self.modified,
+            encrypted: self.encrypted,
+            method: self.method,
+            crc: self.crc,
+            attributes: self.attributes,
+            posixMode: self.posixMode,
+            symbolicLinkTarget: self.symbolicLinkTarget,
+            hardLinkTarget: self.hardLinkTarget,
+            isSynthetic: self.isSynthetic,
+            localHeaderOffset: self.localHeaderOffset,
+            rawFileNameBytes: rawFileNameBytes ?? self.rawFileNameBytes,
+            isUTF8Filename: isUTF8Filename ?? self.isUTF8Filename,
+            unicodePathOverride: unicodePathOverride ?? self.unicodePathOverride
+        )
     }
 
     public var isSymbolicLink: Bool {

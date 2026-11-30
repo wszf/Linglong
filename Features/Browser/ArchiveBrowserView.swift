@@ -17,6 +17,9 @@ struct ArchiveBrowserView: View {
                     encryptedHeaderPlaceholder(url: listing.archiveURL)
                 } else {
                     breadcrumbBar(listing: listing)
+                    if listing.supportsFilenameEncodingSelection && listing.usedFallbackEncoding && !session.hasUserConfirmedEncoding {
+                        encodingFallbackBanner(listing: listing)
+                    }
                     Divider()
                     HSplitView {
                         DirectoryOutlineView(
@@ -164,6 +167,25 @@ struct ArchiveBrowserView: View {
                 }
                 .disabled(session.archiveURL == nil || session.isLoading)
                 .help("重新读取当前压缩包")
+
+                Menu {
+                    ForEach(FilenameEncoding.allCases) { enc in
+                        Button {
+                            session.selectFilenameEncoding(enc)
+                        } label: {
+                            HStack {
+                                Text(enc.displayName)
+                                if session.listing?.selectedEncoding == enc {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label(session.encodingMenuLabel, systemImage: "character.book.closed")
+                }
+                .disabled(!(session.listing?.supportsFilenameEncodingSelection ?? false) || session.isLoading)
+                .help("切换 ZIP 文件名编码（7z / RAR 等自带 Unicode 格式无需切换）")
             }
         }
         .sheet(isPresented: $isShowingCreateSheet) {
@@ -193,11 +215,20 @@ struct ArchiveBrowserView: View {
                     viewModel: session.extractVM,
                     archiveName: archiveURL.lastPathComponent,
                     selectedCount: session.selectedEntryPaths.count,
+                    showEncodingWarning: session.needsGarbledEncodingWarningBeforeExtract,
+                    currentEncoding: listing.selectedEncoding,
+                    resolvedEncoding: listing.resolvedEncoding,
+                    sampleEntryNames: Array(listing.entries.filter { !$0.isSynthetic }.prefix(3).map(\.path)),
+                    onSelectEncoding: { newEncoding in
+                        session.selectFilenameEncoding(newEncoding)
+                    },
                     onConfirm: {
+                        let activeListing = session.listing ?? listing
+                        session.hasUserConfirmedEncoding = true
                         session.extractVM.startExtraction(
                             engine: engine,
                             archiveURL: archiveURL,
-                            listing: listing,
+                            listing: activeListing,
                             selectedPaths: session.selectedEntryPaths,
                             password: session.cachedPassword,
                             passwordProvider: { ctx in
@@ -269,6 +300,32 @@ struct ArchiveBrowserView: View {
     private var canExtract: Bool {
         guard let listing = session.listing else { return false }
         return !listing.requiresPasswordToList && !session.isLoading && !session.extractVM.isExtracting
+    }
+
+    private func encodingFallbackBanner(listing: ArchiveListing) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text("文件名编码置信度较低，已按默认回退编码（\(listing.resolvedEncoding.shortName)）显示。若发现乱码可手动切换：")
+                .font(.caption)
+            Menu("选择编码") {
+                ForEach(FilenameEncoding.concreteEncodings) { enc in
+                    Button(enc.displayName) {
+                        session.selectFilenameEncoding(enc)
+                    }
+                }
+            }
+            .controlSize(.small)
+            Spacer()
+            Button("保持当前") {
+                session.hasUserConfirmedEncoding = true
+            }
+            .buttonStyle(.borderless)
+            .font(.caption)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.orange.opacity(0.10))
     }
 
     private func breadcrumbBar(listing: ArchiveListing) -> some View {

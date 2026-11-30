@@ -23,6 +23,7 @@ final class AppState {
 
     private(set) var engineStatus: EngineStatus
     private(set) var engine: SevenZipEngine?
+    let settings = AppSettingsStore()
 
     @ObservationIgnored private var sessions: [UUID: ArchiveSession] = [:]
     @ObservationIgnored private var sessionOrder: [UUID] = []
@@ -48,7 +49,7 @@ final class AppState {
         if let existing = sessions[id] {
             return existing
         }
-        let created = ArchiveSession(id: id, engine: engine)
+        let created = ArchiveSession(id: id, engine: engine, settings: settings)
         insertSession(created)
         return created
     }
@@ -116,7 +117,7 @@ final class AppState {
             bringToFront(sessionID: sessionID)
 
         case .openNewArchiveWindow(let archiveURL):
-            let newSession = ArchiveSession(engine: engine)
+            let newSession = ArchiveSession(engine: engine, settings: settings)
             insertSession(newSession)
             Self.logger.info("Routing \(archiveURL.lastPathComponent, privacy: .public) -> openNewArchiveWindow(\(newSession.id.uuidString, privacy: .public))")
             newSession.open(url: archiveURL)
