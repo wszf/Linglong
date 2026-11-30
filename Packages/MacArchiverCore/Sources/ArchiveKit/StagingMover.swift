@@ -31,6 +31,18 @@ public struct ConflictResolution: Sendable, Equatable {
 
 public typealias ConflictHandler = @Sendable (ExtractionConflict) async -> ConflictResolution
 
+public struct MoveOutcome: Sendable, Equatable {
+    public let movedItemCount: Int
+    public let skippedItemCount: Int
+    public let landedTopLevelURLs: [URL]
+
+    public init(movedItemCount: Int, skippedItemCount: Int, landedTopLevelURLs: [URL]) {
+        self.movedItemCount = movedItemCount
+        self.skippedItemCount = skippedItemCount
+        self.landedTopLevelURLs = landedTopLevelURLs
+    }
+}
+
 /// Verifies extracted contents inside private staging via `lstat` + `readlink` (never following symlinks),
 /// then safely moves items into the destination directory according to `OverwritePolicy`.
 public struct StagingMover: Sendable {
@@ -220,24 +232,163 @@ public struct StagingMover: Sendable {
         overwritePolicy: OverwritePolicy,
         conflictHandler: ConflictHandler?
     ) async throws -> Int {
+        let outcome = try await moveVerifiedTreeWithOutcome(
+            from: stagingRoot,
+            to: destinationRoot,
+            overwritePolicy: overwritePolicy,
+            rootFolderPolicy: .never,
+            archiveStem: nil,
+            isSelectedExtraction: false,
+            conflictHandler: conflictHandler
+        )
+        return outcome.movedItemCount
+    }
+
+    /// Smart-extraction aware staging mover (D4).
+    /// Applies `rootFolderPolicy`, handles root-folder collisions per `overwritePolicy`,
+    /// tracks `skippedItemCount` (for D5), and returns actual landed top-level URLs (for Finder Reveal).
+    public func moveVerifiedTreeWithOutcome(
+        from stagingRoot: URL,
+        to destinationRoot: URL,
+        overwritePolicy: OverwritePolicy,
+        rootFolderPolicy: RootFolderPolicy,
+        archiveStem: String?,
+        isSelectedExtraction: Bool,
+        conflictHandler: ConflictHandler?
+    ) async throws -> MoveOutcome {
         let fm = FileManager.default
         if !fm.fileExists(atPath: destinationRoot.path) {
             try fm.createDirectory(at: destinationRoot, withIntermediateDirectories: true)
         }
 
+        let topLevelNames = (try? fm.contentsOfDirectory(atPath: stagingRoot.path).sorted()) ?? []
+        let topLevelItems: [StagedTopLevelItem] = topLevelNames.compactMap { name in
+            let itemURL = stagingRoot.appendingPathComponent(name)
+            var st = stat()
+            guard Darwin.lstat(itemURL.path, &st) == 0 else { return nil }
+            return StagedTopLevelItem(name: name, isDirectory: (st.st_mode & S_IFMT) == S_IFDIR)
+        }
+
         var stickyPolicy = overwritePolicy
         var movedCount = 0
+        var skippedCount = 0
 
-        try await mergeDirectory(
-            sourceDir: stagingRoot,
-            destDir: destinationRoot,
-            relativePrefix: "",
-            stickyPolicy: &stickyPolicy,
-            conflictHandler: conflictHandler,
-            movedCount: &movedCount
+        let effectiveStem = (archiveStem?.isEmpty == false) ? archiveStem! : "Extracted"
+        let wrapInRootFolder = SmartExtractPlanner.shouldCreateRootFolder(
+            topLevelItems: topLevelItems,
+            policy: rootFolderPolicy,
+            archiveStem: effectiveStem,
+            isSelectedExtraction: isSelectedExtraction
         )
 
-        return movedCount
+        if wrapInRootFolder {
+            let proposedRoot = destinationRoot.appendingPathComponent(effectiveStem, isDirectory: true)
+            var existingStat = stat()
+            let rootExists = (Darwin.lstat(proposedRoot.path, &existingStat) == 0)
+            let actualTargetRoot: URL
+
+            if rootExists {
+                let existingType = existingStat.st_mode & S_IFMT
+                let action = await resolveConflictAction(
+                    relativePath: effectiveStem,
+                    destinationURL: proposedRoot,
+                    stickyPolicy: &stickyPolicy,
+                    conflictHandler: conflictHandler
+                )
+                switch action {
+                case .cancel:
+                    throw ArchiveError.cancelled
+                case .skip:
+                    return MoveOutcome(movedItemCount: 0, skippedItemCount: 1, landedTopLevelURLs: [])
+                case .autoRename:
+                    actualTargetRoot = makeUniqueDestinationURL(for: proposedRoot)
+                    try fm.createDirectory(at: actualTargetRoot, withIntermediateDirectories: true)
+                case .overwrite:
+                    if existingType == S_IFDIR {
+                        actualTargetRoot = proposedRoot
+                    } else {
+                        try removeDestinationSafely(at: proposedRoot, isSymlink: existingType == S_IFLNK)
+                        try fm.createDirectory(at: proposedRoot, withIntermediateDirectories: true)
+                        actualTargetRoot = proposedRoot
+                    }
+                }
+            } else {
+                try fm.createDirectory(at: proposedRoot, withIntermediateDirectories: true)
+                actualTargetRoot = proposedRoot
+            }
+
+            var ignoredTopURLs: [URL] = []
+            try await mergeDirectory(
+                sourceDir: stagingRoot,
+                destDir: actualTargetRoot,
+                relativePrefix: "",
+                stickyPolicy: &stickyPolicy,
+                conflictHandler: conflictHandler,
+                movedCount: &movedCount,
+                skippedCount: &skippedCount,
+                topLevelLandedURLs: &ignoredTopURLs,
+                recordTopLevel: false
+            )
+            return MoveOutcome(
+                movedItemCount: movedCount,
+                skippedItemCount: skippedCount,
+                landedTopLevelURLs: [actualTargetRoot]
+            )
+        } else {
+            var topLevelLanded: [URL] = []
+            try await mergeDirectory(
+                sourceDir: stagingRoot,
+                destDir: destinationRoot,
+                relativePrefix: "",
+                stickyPolicy: &stickyPolicy,
+                conflictHandler: conflictHandler,
+                movedCount: &movedCount,
+                skippedCount: &skippedCount,
+                topLevelLandedURLs: &topLevelLanded,
+                recordTopLevel: true
+            )
+            let meaningful = topLevelLanded.filter {
+                $0.lastPathComponent != "__MACOSX" && $0.lastPathComponent != ".DS_Store"
+            }
+            return MoveOutcome(
+                movedItemCount: movedCount,
+                skippedItemCount: skippedCount,
+                landedTopLevelURLs: meaningful.isEmpty ? topLevelLanded : meaningful
+            )
+        }
+    }
+
+    private func resolveConflictAction(
+        relativePath: String,
+        destinationURL: URL,
+        stickyPolicy: inout OverwritePolicy,
+        conflictHandler: ConflictHandler?
+    ) async -> ConflictAction {
+        switch stickyPolicy {
+        case .overwriteAll:
+            return .overwrite
+        case .skip:
+            return .skip
+        case .autoRename:
+            return .autoRename
+        case .ask:
+            if let conflictHandler {
+                let resolution = await conflictHandler(
+                    ExtractionConflict(relativePath: relativePath, destinationURL: destinationURL)
+                )
+                if resolution.applyToAll {
+                    switch resolution.action {
+                    case .overwrite: stickyPolicy = .overwriteAll
+                    case .skip: stickyPolicy = .skip
+                    case .autoRename: stickyPolicy = .autoRename
+                    case .cancel: break
+                    }
+                }
+                return resolution.action
+            } else {
+                return .autoRename
+            }
+        }
     }
 
     private func mergeDirectory(
@@ -246,7 +397,10 @@ public struct StagingMover: Sendable {
         relativePrefix: String,
         stickyPolicy: inout OverwritePolicy,
         conflictHandler: ConflictHandler?,
-        movedCount: inout Int
+        movedCount: inout Int,
+        skippedCount: inout Int,
+        topLevelLandedURLs: inout [URL],
+        recordTopLevel: Bool
     ) async throws {
         let fm = FileManager.default
         let names = try fm.contentsOfDirectory(atPath: sourceDir.path).sorted()
@@ -280,62 +434,58 @@ public struct StagingMover: Sendable {
 
                 // Both are real directories -> merge recursively
                 if srcIsDir && dstType == S_IFDIR {
+                    if recordTopLevel {
+                        topLevelLandedURLs.append(dstURL)
+                    }
                     try await mergeDirectory(
                         sourceDir: srcURL,
                         destDir: dstURL,
                         relativePrefix: relPath,
                         stickyPolicy: &stickyPolicy,
                         conflictHandler: conflictHandler,
-                        movedCount: &movedCount
+                        movedCount: &movedCount,
+                        skippedCount: &skippedCount,
+                        topLevelLandedURLs: &topLevelLandedURLs,
+                        recordTopLevel: false
                     )
                     continue
                 }
 
                 // Conflict resolution
-                let action: ConflictAction
-                switch stickyPolicy {
-                case .overwriteAll:
-                    action = .overwrite
-                case .skip:
-                    action = .skip
-                case .autoRename:
-                    action = .autoRename
-                case .ask:
-                    if let conflictHandler {
-                        let resolution = await conflictHandler(
-                            ExtractionConflict(relativePath: relPath, destinationURL: dstURL)
-                        )
-                        if resolution.applyToAll {
-                            switch resolution.action {
-                            case .overwrite: stickyPolicy = .overwriteAll
-                            case .skip: stickyPolicy = .skip
-                            case .autoRename: stickyPolicy = .autoRename
-                            case .cancel: break
-                            }
-                        }
-                        action = resolution.action
-                    } else {
-                        action = .autoRename
-                    }
-                }
+                let action = await resolveConflictAction(
+                    relativePath: relPath,
+                    destinationURL: dstURL,
+                    stickyPolicy: &stickyPolicy,
+                    conflictHandler: conflictHandler
+                )
 
                 switch action {
                 case .cancel:
                     throw ArchiveError.cancelled
                 case .skip:
+                    skippedCount += 1
                     continue
                 case .overwrite:
                     try removeDestinationSafely(at: dstURL, isSymlink: dstType == S_IFLNK)
                     try moveOrCopyItem(from: srcURL, to: dstURL)
                     movedCount += 1
+                    if recordTopLevel {
+                        topLevelLandedURLs.append(dstURL)
+                    }
                 case .autoRename:
                     let uniqueURL = makeUniqueDestinationURL(for: dstURL)
                     try moveOrCopyItem(from: srcURL, to: uniqueURL)
                     movedCount += 1
+                    if recordTopLevel {
+                        topLevelLandedURLs.append(uniqueURL)
+                    }
                 }
             } else {
                 try moveOrCopyItem(from: srcURL, to: dstURL)
                 movedCount += 1
+                if recordTopLevel {
+                    topLevelLandedURLs.append(dstURL)
+                }
             }
         }
     }

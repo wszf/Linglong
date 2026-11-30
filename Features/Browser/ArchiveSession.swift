@@ -27,6 +27,9 @@ final class ArchiveSession: Identifiable {
 
     private(set) var archiveURL: URL?
     private(set) var volumeURLs: [URL] = []
+    private(set) var isNestedTemporaryArchive: Bool = false
+    /// For nested temporary archives (D8), points to the outermost user source archive's directory (never the temp dir).
+    private(set) var originDirectoryURL: URL?
     private(set) var listing: ArchiveListing?
     var cachedPassword: String?
     var selectedFilenameEncoding: FilenameEncoding = .auto

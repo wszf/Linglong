@@ -74,10 +74,27 @@ struct ExtractOptionsSheet: View {
                         viewModel.chooseDestinationDirectory()
                     }
                 }
+                if let fallbackNotice = viewModel.destinationFallbackNotice {
+                    Text(fallbackNotice)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("创建根目录（智能解压）")
+                    .font(.headline)
+                Picker("创建根目录", selection: $viewModel.rootFolderPolicy) {
+                    ForEach(RootFolderPolicy.allCases) { policy in
+                        Text(policy.displayName).tag(policy)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
 
             if viewModel.extractSelectedOnly {
-                Text("选中条目将保留压缩包内的相对目录层级。")
+                Text("选中条目将保留压缩包内的相对目录层级；仅在「总是创建根目录」模式下额外包一层主目录。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

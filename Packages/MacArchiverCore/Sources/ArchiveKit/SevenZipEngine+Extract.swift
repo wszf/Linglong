@@ -9,6 +9,8 @@ public struct ExtractRequest: Sendable {
     public let selectedEntryPaths: Set<String>?
     public let destinationURL: URL
     public let overwritePolicy: OverwritePolicy
+    /// Smart extraction root-folder policy (D4). Defaults to `.never` for direct engine callers; UI & D6 default to `.whenMultipleTopLevel`.
+    public let rootFolderPolicy: RootFolderPolicy
     public let password: String?
 
     public init(
@@ -17,6 +19,7 @@ public struct ExtractRequest: Sendable {
         selectedEntryPaths: Set<String>? = nil,
         destinationURL: URL,
         overwritePolicy: OverwritePolicy = .ask,
+        rootFolderPolicy: RootFolderPolicy = .never,
         password: String? = nil
     ) {
         self.archiveURL = archiveURL
@@ -24,6 +27,7 @@ public struct ExtractRequest: Sendable {
         self.selectedEntryPaths = selectedEntryPaths
         self.destinationURL = destinationURL
         self.overwritePolicy = overwritePolicy
+        self.rootFolderPolicy = rootFolderPolicy
         self.password = password
     }
 }
@@ -109,18 +113,24 @@ extension SevenZipEngine {
         }
         defer { remappedDir?.cleanup() }
 
-        // 6. Move verified items into user's destination according to overwritePolicy
-        let count = try await mover.moveVerifiedTree(
+        // 6. Move verified items into user's destination according to overwritePolicy & smart rootFolderPolicy (D4)
+        let archiveStem = ArchiveStemExtractor.stem(for: entryURL)
+        let moveOutcome = try await mover.moveVerifiedTreeWithOutcome(
             from: sourceRootForDestination,
             to: request.destinationURL,
             overwritePolicy: request.overwritePolicy,
+            rootFolderPolicy: request.rootFolderPolicy,
+            archiveStem: archiveStem,
+            isSelectedExtraction: request.selectedEntryPaths != nil,
             conflictHandler: conflictHandler
         )
 
         progress?(ArchiveJobProgress(fractionCompleted: 1.0, currentPath: nil, statusText: "解压完成"))
         return ExtractResult(
             destinationURL: request.destinationURL,
-            extractedItemCount: count,
+            extractedItemCount: moveOutcome.movedItemCount,
+            skippedItemCount: moveOutcome.skippedItemCount,
+            extractedRootURLs: moveOutcome.landedTopLevelURLs,
             warnings: extractedWarnings
         )
     }

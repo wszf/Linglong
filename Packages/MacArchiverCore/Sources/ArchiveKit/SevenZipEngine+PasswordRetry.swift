@@ -115,6 +115,7 @@ extension SevenZipEngine {
                 selectedEntryPaths: request.selectedEntryPaths,
                 destinationURL: request.destinationURL,
                 overwritePolicy: request.overwritePolicy,
+                rootFolderPolicy: request.rootFolderPolicy,
                 password: currentPassword
             )
 

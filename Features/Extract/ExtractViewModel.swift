@@ -19,7 +19,9 @@ final class ExtractViewModel {
     var extractSelectedOnly = false
     var destinationURL: URL
     var overwritePolicy: OverwritePolicy = .ask
+    var rootFolderPolicy: RootFolderPolicy = .whenMultipleTopLevel
     var revealInFinderWhenDone = true
+    var destinationFallbackNotice: String?
 
     private(set) var isExtracting = false
     private(set) var progress = ArchiveJobProgress(fractionCompleted: 0, currentPath: nil, statusText: "准备解压…")
@@ -41,14 +43,49 @@ final class ExtractViewModel {
         }
     }
 
-    func presentOptions(selectedOnly: Bool) {
+    func presentOptions(
+        selectedOnly: Bool,
+        archiveURL: URL? = nil,
+        originDirectoryURL: URL? = nil,
+        settings: AppSettingsStore? = nil
+    ) {
         self.extractSelectedOnly = selectedOnly
         self.lastError = nil
         self.lastResult = nil
+        self.destinationFallbackNotice = nil
+
+        if let settings {
+            self.rootFolderPolicy = settings.defaultRootFolderPolicy
+            self.revealInFinderWhenDone = settings.revealInFinderWhenDone
+        }
+
+        if let archiveURL {
+            let lastUsed = UserDefaults.standard.string(forKey: Self.lastDestinationKey).map {
+                URL(fileURLWithPath: $0, isDirectory: true)
+            }
+            let pref = settings?.defaultDestinationPreference ?? .archiveDirectory
+            let resolved = ExtractDestinationResolver.resolve(
+                preference: pref,
+                archiveURL: archiveURL,
+                originDirectoryURL: originDirectoryURL,
+                lastUsedDirectoryURL: lastUsed
+            )
+            self.destinationURL = resolved.url
+            if resolved.didFallbackFromUnwritableSource {
+                self.destinationFallbackNotice = "原压缩包所在目录只读或不可写，已自动回落至「\(resolved.url.lastPathComponent)」。"
+            }
+            if resolved.requiresUserPrompt {
+                if !chooseDestinationDirectory() {
+                    return
+                }
+            }
+        }
+
         self.isPresentingOptions = true
     }
 
-    func chooseDestinationDirectory() {
+    @discardableResult
+    func chooseDestinationDirectory() -> Bool {
         let panel = NSOpenPanel()
         panel.title = "选择解压目标目录"
         panel.prompt = "选择"
@@ -60,8 +97,11 @@ final class ExtractViewModel {
 
         if panel.runModal() == .OK, let url = panel.url {
             self.destinationURL = url
+            self.destinationFallbackNotice = nil
             UserDefaults.standard.set(url.path, forKey: Self.lastDestinationKey)
+            return true
         }
+        return false
     }
 
     func startExtraction(
@@ -89,6 +129,7 @@ final class ExtractViewModel {
             selectedEntryPaths: extractSelectedOnly ? selectedPaths : nil,
             destinationURL: destinationURL,
             overwritePolicy: overwritePolicy,
+            rootFolderPolicy: rootFolderPolicy,
             password: password
         )
         let shouldReveal = revealInFinderWhenDone
@@ -118,7 +159,10 @@ final class ExtractViewModel {
                     onPasswordUpdated?(usedPassword)
                 }
                 if shouldReveal {
-                    NSWorkspace.shared.activateFileViewerSelecting([outcome.result.destinationURL])
+                    let urlsToReveal = outcome.result.extractedRootURLs.isEmpty
+                        ? [outcome.result.destinationURL]
+                        : outcome.result.extractedRootURLs
+                    NSWorkspace.shared.activateFileViewerSelecting(urlsToReveal)
                 }
             } catch is CancellationError {
                 self.isExtracting = false

@@ -93,11 +93,21 @@ public struct CreateArchiveOptions: Sendable, Equatable {
 public struct ExtractResult: Sendable, Equatable {
     public let destinationURL: URL
     public let extractedItemCount: Int
+    public let skippedItemCount: Int
+    public let extractedRootURLs: [URL]
     public let warnings: [String]
 
-    public init(destinationURL: URL, extractedItemCount: Int, warnings: [String] = []) {
+    public init(
+        destinationURL: URL,
+        extractedItemCount: Int,
+        skippedItemCount: Int = 0,
+        extractedRootURLs: [URL] = [],
+        warnings: [String] = []
+    ) {
         self.destinationURL = destinationURL
         self.extractedItemCount = extractedItemCount
+        self.skippedItemCount = skippedItemCount
+        self.extractedRootURLs = extractedRootURLs
         self.warnings = warnings
     }
 }

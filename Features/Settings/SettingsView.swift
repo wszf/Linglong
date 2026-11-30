@@ -17,6 +17,23 @@ struct SettingsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+
+            Section("解压默认项") {
+                Picker("默认目标位置", selection: $settings.defaultDestinationPreference) {
+                    ForEach(ExtractDestinationPreference.allCases) { pref in
+                        Text(pref.displayName).tag(pref)
+                    }
+                }
+                Picker("创建根目录", selection: $settings.defaultRootFolderPolicy) {
+                    ForEach(RootFolderPolicy.allCases) { policy in
+                        Text(policy.displayName).tag(policy)
+                    }
+                }
+                Toggle("解压完成后在 Finder 中显示产出项", isOn: $settings.revealInFinderWhenDone)
+                Text("「仅当顶层不止一项时」会自动忽略 __MACOSX 与 .DS_Store，避免把单文件或已有根目录的压缩包再套一层文件夹。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .frame(width: 480)

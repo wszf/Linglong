@@ -116,7 +116,12 @@ struct ArchiveBrowserView: View {
                 .help("打开压缩包 (⌘O)")
 
                 Button {
-                    session.extractVM.presentOptions(selectedOnly: false)
+                    session.extractVM.presentOptions(
+                        selectedOnly: false,
+                        archiveURL: session.archiveURL,
+                        originDirectoryURL: session.originDirectoryURL,
+                        settings: session.settings
+                    )
                 } label: {
                     Label("解压全部", systemImage: "arrow.down.doc")
                 }
@@ -124,7 +129,12 @@ struct ArchiveBrowserView: View {
                 .help("将全部文件解压到指定目录")
 
                 Button {
-                    session.extractVM.presentOptions(selectedOnly: true)
+                    session.extractVM.presentOptions(
+                        selectedOnly: true,
+                        archiveURL: session.archiveURL,
+                        originDirectoryURL: session.originDirectoryURL,
+                        settings: session.settings
+                    )
                 } label: {
                     Label("解压选中", systemImage: "doc.on.doc")
                 }
