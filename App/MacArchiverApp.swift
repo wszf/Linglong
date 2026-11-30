@@ -3,6 +3,7 @@ import AppKit
 
 extension Notification.Name {
     static let macArchiverFocusSearchField = Notification.Name("com.wszf.MacArchiver.focusSearchField")
+    static let macArchiverToggleQuickLook = Notification.Name("com.wszf.MacArchiver.toggleQuickLook")
 }
 
 @main
@@ -55,6 +56,11 @@ struct MacArchiverApp: App {
                     NotificationCenter.default.post(name: .macArchiverFocusSearchField, object: nil)
                 }
                 .keyboardShortcut("f", modifiers: .command)
+
+                Button("快速查看") {
+                    NotificationCenter.default.post(name: .macArchiverToggleQuickLook, object: nil)
+                }
+                .keyboardShortcut("y", modifiers: .command)
             }
         }
 

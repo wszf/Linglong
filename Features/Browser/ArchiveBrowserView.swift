@@ -56,6 +56,9 @@ struct ArchiveBrowserView: View {
                             },
                             onClearSearch: {
                                 session.clearSearch()
+                            },
+                            onToggleQuickLook: {
+                                session.toggleQuickLook()
                             }
                         )
                         .frame(minWidth: 420)
@@ -174,6 +177,14 @@ struct ArchiveBrowserView: View {
                 }
 
                 Button {
+                    session.toggleQuickLook()
+                } label: {
+                    Label("快速查看", systemImage: "eye")
+                }
+                .disabled(session.selectedSinglePreviewableEntry == nil || session.isPreparingQuickLook)
+                .help("快速查看选中的文件 (空格 / ⌘Y)")
+
+                Button {
                     if let engine = session.engine, let archiveURL = session.archiveURL {
                         session.testVM.startTest(
                             engine: engine,
@@ -273,6 +284,12 @@ struct ArchiveBrowserView: View {
             guard session.listing != nil, session.listing?.requiresPasswordToList == false else { return }
             if NSApp.keyWindow?.title == session.windowTitle {
                 isSearchFieldFocused = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .macArchiverToggleQuickLook)) { _ in
+            guard session.listing != nil, session.listing?.requiresPasswordToList == false else { return }
+            if NSApp.keyWindow?.title == session.windowTitle {
+                session.toggleQuickLook()
             }
         }
         .sheet(isPresented: $isShowingCreateSheet) {
@@ -401,6 +418,16 @@ struct ArchiveBrowserView: View {
         } message: {
             Text(session.nestedOpenError ?? "")
         }
+        .alert("快速查看失败", isPresented: Binding(
+            get: { session.quickLookError != nil },
+            set: { if !$0 { session.quickLookError = nil } }
+        )) {
+            Button("好", role: .cancel) {
+                session.quickLookError = nil
+            }
+        } message: {
+            Text(session.quickLookError ?? "")
+        }
         .onDisappear {
             session.cancelActiveWork()
             appState.sessionWindowClosed(sessionID: session.id)
@@ -508,6 +535,18 @@ struct ArchiveBrowserView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 2)
                     .background(Color.accentColor.opacity(0.14), in: Capsule())
+            }
+            if session.isPreparingQuickLook {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("正在准备快速查看…")
+                    Button("取消") {
+                        session.cancelQuickLookPreparation()
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption)
+                }
             }
             if session.isOpeningNestedArchive {
                 HStack(spacing: 5) {

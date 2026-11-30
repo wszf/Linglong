@@ -25,6 +25,7 @@ final class ArchiveSession: Identifiable {
     let extractVM = ExtractViewModel()
     let testVM = TestArchiveViewModel()
     let passwordPrompt = PasswordPromptController()
+    let quickLookBridge = QuickLookPanelBridge()
 
     private(set) var archiveURL: URL?
     private(set) var volumeURLs: [URL] = []
@@ -59,12 +60,15 @@ final class ArchiveSession: Identifiable {
     private(set) var errorMessage: String?
     var isOpeningNestedArchive: Bool = false
     var nestedOpenError: String?
+    var isPreparingQuickLook: Bool = false
+    var quickLookError: String?
 
     /// Prompt hook for encrypted drag-out (C6).
     var requestPasswordForDragOut: ((_ entryPath: String?, _ wasWrongPassword: Bool) async -> String?)?
 
     private var activeDragOutCount = 0
     private var activeTask: Task<Void, Never>?
+    private var quickLookTask: Task<Void, Never>?
     private var ownedNestedArchive: ExtractedNestedArchive?
 
     init(
@@ -391,19 +395,127 @@ final class ArchiveSession: Identifiable {
         }
     }
 
+    var selectedSinglePreviewableEntry: ArchiveEntry? {
+        guard selectedEntryPaths.count == 1,
+              let path = selectedEntryPaths.first,
+              let entry = listing?.entriesByPath[path],
+              QuickLookPreviewExtractor.isPreviewable(entry: entry) else {
+            return nil
+        }
+        return entry
+    }
+
+    func toggleQuickLook() {
+        let decision = QuickLookPreviewExtractor.decideToggle(
+            isPanelVisible: quickLookBridge.isPanelVisible,
+            isSearchFieldActive: isSearchFieldActive,
+            selectedEntries: selectedEntries
+        )
+
+        switch decision {
+        case .ignore:
+            return
+        case .closePanel:
+            cancelQuickLookPreparation()
+            quickLookBridge.closePanelAndCleanup()
+        case .openPreview(let entry):
+            previewEntry(entry)
+        }
+    }
+
+    func cancelQuickLookPreparation() {
+        quickLookTask?.cancel()
+        quickLookTask = nil
+        isPreparingQuickLook = false
+    }
+
+    private func previewEntry(_ entry: ArchiveEntry) {
+        guard let engine, let archiveURL, let listing else { return }
+
+        quickLookTask?.cancel()
+        quickLookError = nil
+        isPreparingQuickLook = true
+
+        let extractor = QuickLookPreviewExtractor()
+        let initialPassword = resolvedInitialPassword()
+
+        quickLookTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.isPreparingQuickLook = false }
+
+            var currentPassword = initialPassword
+            var attemptedWrong = false
+
+            while true {
+                if Task.isCancelled { return }
+                do {
+                    let item = try await extractor.extractForPreview(
+                        engine: engine,
+                        archiveURL: archiveURL,
+                        listing: listing,
+                        entry: entry,
+                        password: currentPassword
+                    )
+                    if Task.isCancelled {
+                        item.cleanup()
+                        return
+                    }
+                    if let currentPassword {
+                        self.cachedPassword = currentPassword
+                        self.persistPasswordIfRequested(currentPassword, for: archiveURL)
+                    }
+                    self.quickLookBridge.show(item: item)
+                    return
+                } catch is CancellationError {
+                    return
+                } catch let error as ArchiveError {
+                    switch error {
+                    case .passwordRequired(let failedEntry), .wrongPassword(let failedEntry):
+                        let isWrong = (currentPassword != nil) || attemptedWrong
+                        let msg = isWrong
+                            ? "密码错误，请重新输入密码以快速查看文件。"
+                            : "该文件受密码保护，请输入密码以快速查看。"
+                        if let entered = await self.passwordPrompt.requestPassword(
+                            archiveName: archiveURL.lastPathComponent,
+                            entryPath: failedEntry ?? entry.path,
+                            isRetry: isWrong,
+                            message: msg
+                        ) {
+                            currentPassword = entered
+                            attemptedWrong = true
+                            continue
+                        } else {
+                            return
+                        }
+                    case .cancelled:
+                        return
+                    default:
+                        self.quickLookError = error.localizedDescription
+                        return
+                    }
+                } catch {
+                    self.quickLookError = error.localizedDescription
+                    return
+                }
+            }
+        }
+    }
+
     func cancelActiveWork() {
         activeTask?.cancel()
         activeTask = nil
+        cancelQuickLookPreparation()
         extractVM.cancelExtraction()
         testVM.cancel()
         passwordPrompt.cancel()
         cachedPassword = nil
     }
 
-    /// Cleans up ONLY this session's own isolated temporary resources when THIS window closes (D8).
+    /// Cleans up ONLY this session's own isolated temporary resources when THIS window closes (D8 + D11).
     /// Never affects parent or child nested windows.
     func cleanupOwnedResources() {
         cancelActiveWork()
+        quickLookBridge.closePanelAndCleanup()
         if let owned = ownedNestedArchive {
             ownedNestedArchive = nil
             owned.cleanup()

@@ -60,5 +60,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         ProcessRegistry.shared.terminateAllAndWait()
         NestedArchiveTempRegistry.shared.cleanupAll()
+        QuickLookTempRegistry.shared.cleanupAll()
     }
 }

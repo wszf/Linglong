@@ -1,24 +1,33 @@
 import SwiftUI
 import AppKit
+import Quartz
 import UniformTypeIdentifiers
 import Domain
 import ArchiveKit
 
-/// Subclass of NSTableView that forwards Return/Enter, Backspace/Cmd+Up, and Escape for keyboard navigation.
+/// Subclass of NSTableView that forwards Return/Enter, Backspace/Cmd+Up, Escape, and Spacebar Quick Look,
+/// and participates in the macOS `QLPreviewPanel` responder chain (D11).
 final class ArchiveEntryNSTableView: NSTableView {
     var onActivateSelection: (() -> Void)?
     var onNavigateUp: (() -> Void)?
     var onClearSearch: (() -> Bool)?
+    var onToggleQuickLook: (() -> Void)?
+    weak var quickLookBridge: QuickLookPanelBridge?
 
     override func keyDown(with event: NSEvent) {
         let keyCode = event.keyCode
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
+        // Spacebar (49) without modifiers -> toggle Quick Look preview (D11)
+        if keyCode == 49 && modifiers.isDisjoint(with: [.command, .control, .option]) {
+            onToggleQuickLook?()
+            return
+        }
         // Escape (53) -> clear active search query if searching
         if keyCode == 53, onClearSearch?() == true {
             return
         }
-        // Return (36) or Enter (76) -> enter selected folder
+        // Return (36) or Enter (76) -> enter selected folder or open nested archive
         if keyCode == 36 || keyCode == 76 {
             onActivateSelection?()
             return
@@ -29,6 +38,24 @@ final class ArchiveEntryNSTableView: NSTableView {
             return
         }
         super.keyDown(with: event)
+    }
+
+    // MARK: - QLPreviewPanelController Responder Chain (D11)
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool {
+        true
+    }
+
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = quickLookBridge
+        panel.delegate = quickLookBridge
+        panel.reloadData()
+    }
+
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        quickLookBridge?.cleanupCurrentItem()
+        panel.dataSource = nil
+        panel.delegate = nil
     }
 }
 
@@ -157,6 +184,7 @@ struct EntryTableView: NSViewRepresentable {
     let onActivateEntry: (ArchiveEntry) -> Void
     let onNavigateUp: () -> Void
     var onClearSearch: () -> Void = {}
+    var onToggleQuickLook: () -> Void = {}
 
     private static let nameColID = NSUserInterfaceItemIdentifier("name")
     private static let sizeColID = NSUserInterfaceItemIdentifier("size")
@@ -231,6 +259,10 @@ struct EntryTableView: NSViewRepresentable {
             guard let coordinator, coordinator.parent.showRelativePathHint else { return false }
             coordinator.parent.onClearSearch()
             return true
+        }
+        tableView.quickLookBridge = session.quickLookBridge
+        tableView.onToggleQuickLook = { [weak coordinator = context.coordinator] in
+            coordinator?.parent.onToggleQuickLook()
         }
 
         context.coordinator.tableView = tableView
