@@ -14,28 +14,31 @@ extension SevenZipEngine {
     ) async throws -> TestReport {
         try Task.checkCancellation()
 
+        let volumeSet = try resolveAndValidateVolumeSet(for: url)
+        let entryURL = volumeSet.entryVolumeURL
+
         let shouldUseTarPipeline: Bool = {
             if let listing {
                 return listing.usesCompressedTarPipeline
             }
-            return ArchiveFormat.detect(from: url).isCompressedTar
+            return ArchiveFormat.detect(from: entryURL).isCompressedTar
         }()
 
         if shouldUseTarPipeline {
-            return try await testCompressedTarPipeline(url: url, progress: progress)
+            return try await testCompressedTarPipeline(url: entryURL, progress: progress)
         }
 
         let pw = SevenZipPasswordDelivery.forReadCommand(password: password)
         var args = ["t", "-bsp1", "-bb1", "-sccUTF-8", "-y"]
         args.append(contentsOf: pw.extraArguments)
-        args.append(contentsOf: ["--", url.path])
+        args.append(contentsOf: ["--", entryURL.path])
 
         let parser = ProgressParser(forceIndeterminate: false)
         let result = try await runner.run(
             executableURL: engineInfo.executableURL,
             arguments: args,
             stdinData: pw.stdinData,
-            preventSleepReason: "MacArchiver 正在测试 \(url.lastPathComponent)",
+            preventSleepReason: "MacArchiver 正在测试 \(entryURL.lastPathComponent)",
             onStdoutChunk: { chunk in
                 for update in parser.feed(chunk) {
                     progress?(update)
@@ -46,8 +49,15 @@ extension SevenZipEngine {
             progress?(update)
         }
 
+        if let missingDetail = errorMapper.extractMissingVolumeMessage(
+            stdout: result.stdoutString,
+            stderr: result.stderrString
+        ) {
+            throw ArchiveError.missingVolume(missingDetail)
+        }
+
         return try buildTestReport(
-            archiveURL: url,
+            archiveURL: entryURL,
             exitCode: result.exitCode,
             stdout: result.stdoutString,
             stderr: result.stderrString,

@@ -25,6 +25,7 @@ final class ArchiveSession: Identifiable {
     let passwordPrompt = PasswordPromptController()
 
     private(set) var archiveURL: URL?
+    private(set) var volumeURLs: [URL] = []
     private(set) var listing: ArchiveListing?
     var cachedPassword: String?
     var currentDirectoryPath: String = ""
@@ -124,13 +125,15 @@ final class ArchiveSession: Identifiable {
     }
 
     func open(url: URL, password: String? = nil) {
-        let standardized = url.standardizedFileURL
+        let volumeResolution = VolumeSetResolver.resolve(url: url)
+        let standardized = volumeResolution.entryVolumeURL.standardizedFileURL
         activeTask?.cancel()
 
         if archiveURL != standardized {
             cachedPassword = nil
         }
         self.archiveURL = standardized
+        self.volumeURLs = volumeResolution.volumeURLs
         self.errorMessage = nil
         self.isLoading = true
         self.selectedEntryPaths = []
@@ -158,6 +161,7 @@ final class ArchiveSession: Identifiable {
                 )
                 guard !Task.isCancelled else { return }
                 self.listing = result
+                self.volumeURLs = result.volumeURLs
                 if let usedPassword {
                     self.cachedPassword = usedPassword
                 }

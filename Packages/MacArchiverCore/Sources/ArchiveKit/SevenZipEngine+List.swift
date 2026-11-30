@@ -3,28 +3,53 @@ import Domain
 import EngineHost
 
 extension SevenZipEngine {
+    /// Resolves multi-volume sets and throws `ArchiveError.missingVolume` early if mandatory volumes are absent.
+    func resolveAndValidateVolumeSet(for url: URL) throws -> VolumeSetResolution {
+        let resolution = VolumeSetResolver.resolve(url: url)
+        if let primaryMissing = resolution.missingPrimaryVolumeMessage {
+            throw ArchiveError.missingVolume(primaryMissing)
+        }
+        if !resolution.missingVolumeHints.isEmpty {
+            var detail = "缺少分卷：\(resolution.missingVolumeHints.joined(separator: "、"))"
+            if let accessWarning = resolution.directoryAccessWarning {
+                detail += "（\(accessWarning)）"
+            }
+            throw ArchiveError.missingVolume(detail)
+        }
+        return resolution
+    }
+
     public func list(url: URL, password: String? = nil) async throws -> ArchiveListing {
         try Task.checkCancellation()
 
-        let detectedFormat = ArchiveFormat.detect(from: url)
+        let volumeSet = try resolveAndValidateVolumeSet(for: url)
+        let entryURL = volumeSet.entryVolumeURL
+        let detectedFormat = ArchiveFormat.detect(from: entryURL)
 
-        // 1. If extension already indicates compressed tar (.tar.gz/.tgz/.tar.bz2/.tbz/.tbz2/.tar.xz/.txz),
+        // 1. If extension already indicates compressed tar (.tar.gz/.tgz/.tar.bz2/.tbz/.tbz2/.tar.xz/.txz/.tar.zst/.tzst/.tar.Z/.taz),
         // go straight through the streaming tar pipeline per PLAN.md §4.1.
         if detectedFormat.isCompressedTar {
-            return try await listCompressedTar(url: url, format: detectedFormat)
+            return try await listCompressedTar(url: entryURL, format: detectedFormat, volumeURLs: volumeSet.volumeURLs)
         }
 
         // 2. Standard `7zz l -slt -sccUTF-8 -y ... -- <archive>`
         let pw = SevenZipPasswordDelivery.forReadCommand(password: password)
         var args = ["l", "-slt", "-sccUTF-8", "-y"]
         args.append(contentsOf: pw.extraArguments)
-        args.append(contentsOf: ["--", url.path])
+        args.append(contentsOf: ["--", entryURL.path])
 
         let result = try await runner.run(
             executableURL: engineInfo.executableURL,
             arguments: args,
             stdinData: pw.stdinData
         )
+
+        if let missingDetail = errorMapper.extractMissingVolumeMessage(
+            stdout: result.stdoutString,
+            stderr: result.stderrString
+        ) {
+            throw ArchiveError.missingVolume(missingDetail)
+        }
 
         if result.exitCode != 0 {
             if let mapped = errorMapper.mapError(
@@ -36,42 +61,57 @@ extension SevenZipEngine {
                 switch mapped {
                 case .passwordRequired:
                     // Encrypted header archive opened without password -> return passwordRequired listing
-                    return ArchiveListing.passwordRequired(archiveURL: url, format: detectedFormat)
+                    return ArchiveListing.passwordRequired(
+                        archiveURL: entryURL,
+                        format: detectedFormat,
+                        volumeURLs: volumeSet.volumeURLs
+                    )
                 case .warning:
                     // Exit code 1: non-fatal warning, still parse output if present
                     break
+                case .corruptedArchive(let detail) where volumeSet.isMultiVolume:
+                    let lower = (result.stderrString + "\n" + result.stdoutString).lowercased()
+                    if lower.contains("unexpected end") || lower.contains("unavailable data") {
+                        var msg = "分卷不完整，可能缺少后续分卷（\(detail)）"
+                        if let accessWarning = volumeSet.directoryAccessWarning {
+                            msg += "。\(accessWarning)"
+                        }
+                        throw ArchiveError.missingVolume(msg)
+                    }
+                    throw mapped
                 default:
                     throw mapped
                 }
             }
         }
 
-        let parsed = listParser.parse(output: result.stdoutString, archiveURL: url)
+        let parsed = listParser.parse(output: result.stdoutString, archiveURL: entryURL)
 
         // 3. Relaxed compressed-tar detection (PLAN.md §4.1):
-        // Even if filename wasn't `.tar.gz` (e.g. renamed `.gz`/`.bz2`/`.xz`), if outer stream is gz/bz2/xz
+        // Even if filename wasn't `.tar.gz` (e.g. renamed `.gz`/`.bz2`/`.xz`/`.zst`/`.Z`), if outer stream is supported
         // and contains a single `.tar` entry (or probes cleanly as tar), drill into the inner tar!
         if let outerCompression = outerCompressionFormat(for: parsed.format),
            shouldProbeInnerTar(outerEntries: parsed.entries) {
             let compressedFormat = ArchiveFormat.compressedTar(outerCompression)
-            if let innerListing = try? await listCompressedTar(url: url, format: compressedFormat),
+            if let innerListing = try? await listCompressedTar(url: entryURL, format: compressedFormat, volumeURLs: volumeSet.volumeURLs),
                !innerListing.entries.isEmpty {
                 return innerListing
             }
         }
 
         return ArchiveListing(
-            archiveURL: url,
+            archiveURL: entryURL,
             format: parsed.format,
             entries: parsed.entries,
             requiresPasswordToList: false,
             isSolid: parsed.isSolid,
-            usesCompressedTarPipeline: false
+            usesCompressedTarPipeline: false,
+            volumeURLs: volumeSet.volumeURLs
         )
     }
 
     /// Streams `7zz x -so -y -p -- <outer> | 7zz l -slt -ttar -si -sccUTF-8 -y -p`
-    func listCompressedTar(url: URL, format: ArchiveFormat) async throws -> ArchiveListing {
+    func listCompressedTar(url: URL, format: ArchiveFormat, volumeURLs: [URL]? = nil) async throws -> ArchiveListing {
         let producerArgs = ["x", "-so", "-y", "-p", "--", url.path]
         let consumerArgs = ["l", "-slt", "-ttar", "-si", "-sccUTF-8", "-y", "-p"]
 
@@ -116,7 +156,8 @@ extension SevenZipEngine {
             entries: parsed.entries,
             requiresPasswordToList: false,
             isSolid: false,
-            usesCompressedTarPipeline: true
+            usesCompressedTarPipeline: true,
+            volumeURLs: volumeURLs
         )
     }
 

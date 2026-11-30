@@ -251,6 +251,9 @@ public enum ArchiveFormat: Sendable, Codable, Equatable, Hashable {
         if detect(from: url).isCompressedTar {
             return true
         }
+        if VolumeSetResolver.isSplitVolumeFileName(url.lastPathComponent) {
+            return true
+        }
         let ext = url.pathExtension.lowercased()
         return !ext.isEmpty && openPanelAndDropExtensionSet.contains(ext)
     }

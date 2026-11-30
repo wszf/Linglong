@@ -36,12 +36,16 @@ extension SevenZipEngine {
     ) async throws -> ExtractResult {
         try Task.checkCancellation()
 
+        // 0. Resolve & validate multi-volume set BEFORE listing or creating staging (D2)
+        let volumeSet = try resolveAndValidateVolumeSet(for: request.archiveURL)
+        let entryURL = volumeSet.entryVolumeURL
+
         // 1. Ensure we have a full listing for PathGuard static pre-check & disk space check
         let listing: ArchiveListing
         if let provided = request.listing, !provided.requiresPasswordToList {
             listing = provided
         } else {
-            let fetched = try await list(url: request.archiveURL, password: request.password)
+            let fetched = try await list(url: entryURL, password: request.password)
             if fetched.requiresPasswordToList {
                 throw ArchiveError.passwordRequired(entryPath: nil)
             }
@@ -64,11 +68,12 @@ extension SevenZipEngine {
         defer { stagingDir.cleanup() }
 
         let extractedWarnings = try await extractIntoStaging(
-            archiveURL: request.archiveURL,
+            archiveURL: entryURL,
             listing: listing,
             targetEntries: request.selectedEntryPaths == nil ? nil : targetEntries,
             stagingDir: stagingDir,
             password: request.password,
+            isMultiVolume: volumeSet.isMultiVolume || listing.isMultiVolume,
             progress: progress
         )
 
@@ -105,6 +110,9 @@ extension SevenZipEngine {
     ) async throws -> PrivateTempDirectory {
         try Task.checkCancellation()
 
+        let volumeSet = try resolveAndValidateVolumeSet(for: archiveURL)
+        let entryURL = volumeSet.entryVolumeURL
+
         let pathGuard = PathGuard()
         try pathGuard.validate(entries: listing.entries, allowLinks: true)
 
@@ -115,11 +123,12 @@ extension SevenZipEngine {
         let stagingDir = try PrivateTempDirectory(prefix: "stage")
         do {
             _ = try await extractIntoStaging(
-                archiveURL: archiveURL,
+                archiveURL: entryURL,
                 listing: listing,
                 targetEntries: targetEntries,
                 stagingDir: stagingDir,
                 password: password,
+                isMultiVolume: volumeSet.isMultiVolume || listing.isMultiVolume,
                 progress: progress
             )
             let mover = StagingMover()
@@ -137,6 +146,7 @@ extension SevenZipEngine {
         targetEntries: [ArchiveEntry]?,
         stagingDir: PrivateTempDirectory,
         password: String?,
+        isMultiVolume: Bool = false,
         progress: ArchiveProgressHandler?
     ) async throws -> [String] {
         // Prepare UTF-8 listfile if extracting a subset of entries
@@ -198,7 +208,8 @@ extension SevenZipEngine {
             exitCode: result.exitCode,
             stdout: result.stdoutString,
             stderr: result.stderrString,
-            passwordWasProvided: password != nil
+            passwordWasProvided: password != nil,
+            isMultiVolume: isMultiVolume
         )
     }
 
@@ -259,8 +270,15 @@ extension SevenZipEngine {
         exitCode: Int32,
         stdout: String,
         stderr: String,
-        passwordWasProvided: Bool
+        passwordWasProvided: Bool,
+        isMultiVolume: Bool = false
     ) throws -> [String] {
+        // Strict D2 invariant: if ANY missing volume indicator is present (even on exit code 1),
+        // throw immediately so staging is NEVER moved into the user's destination directory.
+        if let missingDetail = errorMapper.extractMissingVolumeMessage(stdout: stdout, stderr: stderr) {
+            throw ArchiveError.missingVolume(missingDetail)
+        }
+
         guard let mapped = errorMapper.mapError(
             exitCode: exitCode,
             stdout: stdout,
@@ -268,6 +286,13 @@ extension SevenZipEngine {
             passwordWasProvided: passwordWasProvided
         ) else {
             return []
+        }
+
+        if isMultiVolume {
+            let lower = (stderr + "\n" + stdout).lowercased()
+            if lower.contains("unexpected end") || lower.contains("unavailable data") {
+                throw ArchiveError.missingVolume("分卷不完整，缺少后续分卷或数据不可用")
+            }
         }
 
         if case .warning(let message) = mapped {

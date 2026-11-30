@@ -83,6 +83,10 @@ final class AppState {
         preferredSessionID: UUID? = nil,
         openWindow: ((UUID) -> Void)? = nil
     ) {
+        // Normalize multi-volume archive URLs to their canonical entry volume BEFORE window deduplication (D2).
+        let volumeResolution = VolumeSetResolver.resolve(url: url)
+        let canonicalOpenURL = volumeResolution.entryVolumeURL
+
         let snapshots = sessionOrder.compactMap { id -> ArchiveWindowSessionSnapshot? in
             guard let session = sessions[id] else { return nil }
             let window = windowsBySession[id]?.window
@@ -96,7 +100,7 @@ final class AppState {
         }
 
         let decision = ArchiveWindowRouter.decideOpen(
-            url: url,
+            url: canonicalOpenURL,
             preferredSessionID: preferredSessionID,
             sessions: snapshots
         )

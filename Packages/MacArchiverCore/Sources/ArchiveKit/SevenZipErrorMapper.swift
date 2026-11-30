@@ -17,6 +17,9 @@ public struct SevenZipErrorMapper: Sendable {
         case 0:
             return nil
         case 1:
+            if let missingDetail = extractMissingVolumeMessage(stdout: stdout, stderr: stderr) {
+                return .missingVolume(missingDetail)
+            }
             let msg = extractSummaryLine(from: stderr, fallback: stdout)
             return .warning(message: msg.isEmpty ? "部分文件可能被跳过或存在非致命警告" : msg)
         case 7:
@@ -34,6 +37,22 @@ public struct SevenZipErrorMapper: Sendable {
                 passwordWasProvided: passwordWasProvided
             )
         }
+    }
+
+    public func extractMissingVolumeMessage(stdout: String, stderr: String) -> String? {
+        let combined = stderr + "\n" + stdout
+        let lower = combined.lowercased()
+        guard lower.contains("missing volume") || lower.contains("cannot find volume") else {
+            return nil
+        }
+        for rawLine in combined.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lineLower = line.lowercased()
+            if lineLower.contains("missing volume") || lineLower.contains("cannot find volume") {
+                return line
+            }
+        }
+        return "缺少必需的分卷文件"
     }
 
     public func extractWrongPasswordEntry(from combined: String) -> String? {
@@ -76,6 +95,11 @@ public struct SevenZipErrorMapper: Sendable {
             return passwordWasProvided
                 ? .wrongPassword(entryPath: entry)
                 : .passwordRequired(entryPath: entry)
+        }
+
+        // 1.5 Missing volume (multi-volume split archives)
+        if let missingDetail = extractMissingVolumeMessage(stdout: stdout, stderr: stderr) {
+            return .missingVolume(missingDetail)
         }
 
         // 2. Unsupported compression method (e.g. missing codec)

@@ -22,6 +22,7 @@ public struct ArchiveNode: Identifiable, Sendable, Equatable, Hashable {
 
 public struct ArchiveListing: Sendable, Equatable {
     public let archiveURL: URL
+    public let volumeURLs: [URL]
     public let format: ArchiveFormat
     public let entries: [ArchiveEntry]
     public let entriesByPath: [String: ArchiveEntry]
@@ -32,15 +33,21 @@ public struct ArchiveListing: Sendable, Equatable {
     public let isSolid: Bool
     public let usesCompressedTarPipeline: Bool
 
+    public var isMultiVolume: Bool {
+        volumeURLs.count > 1
+    }
+
     public init(
         archiveURL: URL,
         format: ArchiveFormat,
         entries: [ArchiveEntry],
         requiresPasswordToList: Bool = false,
         isSolid: Bool = false,
-        usesCompressedTarPipeline: Bool = false
+        usesCompressedTarPipeline: Bool = false,
+        volumeURLs: [URL]? = nil
     ) {
         self.archiveURL = archiveURL
+        self.volumeURLs = (volumeURLs?.isEmpty == false) ? volumeURLs! : [archiveURL]
         self.format = format
         self.requiresPasswordToList = requiresPasswordToList
         self.isSolid = isSolid
@@ -72,12 +79,17 @@ public struct ArchiveListing: Sendable, Equatable {
         self.rootChildren = Self.buildTree(from: completedEntries)
     }
 
-    public static func passwordRequired(archiveURL: URL, format: ArchiveFormat) -> ArchiveListing {
+    public static func passwordRequired(
+        archiveURL: URL,
+        format: ArchiveFormat,
+        volumeURLs: [URL]? = nil
+    ) -> ArchiveListing {
         ArchiveListing(
             archiveURL: archiveURL,
             format: format,
             entries: [],
-            requiresPasswordToList: true
+            requiresPasswordToList: true,
+            volumeURLs: volumeURLs
         )
     }
 
