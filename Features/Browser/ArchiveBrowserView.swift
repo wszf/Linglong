@@ -456,7 +456,7 @@ struct ArchiveBrowserView: View {
             HStack {
                 Spacer()
                 Button("关于与 7-Zip 许可") {
-                    openWindow(id: "about")
+                    AboutWindowController.shared.show()
                 }
                 .buttonStyle(.link)
                 .font(.caption)

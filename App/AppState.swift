@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Observation
+import OSLog
 import Domain
 import EngineHost
 import ArchiveKit
@@ -8,6 +9,8 @@ import ArchiveKit
 @MainActor
 @Observable
 final class AppState {
+    private static let logger = Logger(subsystem: "com.wszf.MacArchiver", category: "open")
+
     enum EngineStatus: Equatable {
         case ready(SevenZipEngineInfo)
         case unavailable(String)
@@ -21,9 +24,10 @@ final class AppState {
     private(set) var engineStatus: EngineStatus
     private(set) var engine: SevenZipEngine?
 
-    private var sessions: [UUID: ArchiveSession] = [:]
-    private var windowsBySession: [UUID: WeakWindow] = [:]
-    var openWindowAction: ((UUID) -> Void)?
+    @ObservationIgnored private var sessions: [UUID: ArchiveSession] = [:]
+    @ObservationIgnored private var sessionOrder: [UUID] = []
+    @ObservationIgnored private var windowsBySession: [UUID: WeakWindow] = [:]
+    @ObservationIgnored var openWindowAction: ((UUID) -> Void)?
 
     init() {
         do {
@@ -36,28 +40,35 @@ final class AppState {
         }
     }
 
+    func configureOpenWindow(_ action: @escaping (UUID) -> Void) {
+        self.openWindowAction = action
+    }
+
     func session(for id: UUID) -> ArchiveSession {
         if let existing = sessions[id] {
             return existing
         }
         let created = ArchiveSession(id: id, engine: engine)
-        sessions[id] = created
+        insertSession(created)
         return created
     }
 
-    func createEmptySessionID() -> UUID {
-        let session = ArchiveSession(engine: engine)
-        sessions[session.id] = session
-        return session.id
+    func openNewEmptyWindow() {
+        NSApp.activate(ignoringOtherApps: true)
+        openWindowAction?(UUID())
     }
 
     func registerWindow(_ window: NSWindow, for sessionID: UUID) {
+        for (oldID, weakWin) in windowsBySession where oldID != sessionID && weakWin.window === window {
+            windowsBySession.removeValue(forKey: oldID)
+        }
         windowsBySession[sessionID] = WeakWindow(window)
     }
 
     func sessionWindowClosed(sessionID: UUID) {
         sessions[sessionID]?.cancelActiveWork()
         sessions.removeValue(forKey: sessionID)
+        sessionOrder.removeAll { $0 == sessionID }
         windowsBySession.removeValue(forKey: sessionID)
     }
 
@@ -72,35 +83,50 @@ final class AppState {
         preferredSessionID: UUID? = nil,
         openWindow: ((UUID) -> Void)? = nil
     ) {
-        let standardized = url.standardizedFileURL
-
-        // 1. If this exact archive is already open in a window, bring it to front without duplicating.
-        if let existing = sessions.values.first(where: { $0.archiveURL?.standardizedFileURL == standardized }) {
-            bringToFront(sessionID: existing.id)
-            return
+        let snapshots = sessionOrder.compactMap { id -> ArchiveWindowSessionSnapshot? in
+            guard let session = sessions[id] else { return nil }
+            let window = windowsBySession[id]?.window
+            let hasLiveWindow = window.map { $0.isVisible || $0.isMiniaturized } ?? false
+            return ArchiveWindowSessionSnapshot(
+                id: session.id,
+                archiveURL: session.archiveURL,
+                isLoading: session.isLoading,
+                hasLiveWindow: hasLiveWindow
+            )
         }
 
-        // 2. If preferred session is empty (or explicitly provided), reuse it.
-        if let preferredSessionID, let preferred = sessions[preferredSessionID], preferred.archiveURL == nil {
-            preferred.open(url: standardized)
-            bringToFront(sessionID: preferred.id)
-            return
-        }
+        let decision = ArchiveWindowRouter.decideOpen(
+            url: url,
+            preferredSessionID: preferredSessionID,
+            sessions: snapshots
+        )
 
-        // 3. Reuse any currently empty window if available (e.g. cold-start empty window when double-clicking from Finder).
-        if preferredSessionID == nil,
-           let emptySession = sessions.values.first(where: { $0.archiveURL == nil && !$0.isLoading }) {
-            emptySession.open(url: standardized)
-            bringToFront(sessionID: emptySession.id)
-            return
-        }
+        switch decision {
+        case .bringExistingToFront(let existingID):
+            Self.logger.info("Routing \(url.lastPathComponent, privacy: .public) -> bringExistingToFront(\(existingID.uuidString, privacy: .public))")
+            bringToFront(sessionID: existingID)
 
-        // 4. Otherwise create a new session and open a new window.
-        let newSession = ArchiveSession(engine: engine)
-        sessions[newSession.id] = newSession
-        newSession.open(url: standardized)
-        if let openWindow = openWindow ?? openWindowAction {
-            openWindow(newSession.id)
+        case .reuseEmptySession(let sessionID, let archiveURL):
+            Self.logger.info("Routing \(archiveURL.lastPathComponent, privacy: .public) -> reuseEmptySession(\(sessionID.uuidString, privacy: .public))")
+            sessions[sessionID]?.open(url: archiveURL)
+            bringToFront(sessionID: sessionID)
+
+        case .openNewArchiveWindow(let archiveURL):
+            let newSession = ArchiveSession(engine: engine)
+            insertSession(newSession)
+            Self.logger.info("Routing \(archiveURL.lastPathComponent, privacy: .public) -> openNewArchiveWindow(\(newSession.id.uuidString, privacy: .public))")
+            newSession.open(url: archiveURL)
+            NSApp.activate(ignoringOtherApps: true)
+            if let openWindow = openWindow ?? openWindowAction {
+                openWindow(newSession.id)
+            }
+        }
+    }
+
+    private func insertSession(_ session: ArchiveSession) {
+        sessions[session.id] = session
+        if !sessionOrder.contains(session.id) {
+            sessionOrder.append(session.id)
         }
     }
 

@@ -1,21 +1,40 @@
 import SwiftUI
+import AppKit
 
 @main
 struct MacArchiverApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var appState = AppState()
+    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
+        let openArchiveWindow: @MainActor (UUID) -> Void = { [openWindow] id in
+            NSApp.activate(ignoringOtherApps: true)
+            openWindow(id: "archive", value: id)
+        }
+        let _ = {
+            appState.configureOpenWindow(openArchiveWindow)
+            appDelegate.configure(
+                onOpenURLs: { [appState] urls in
+                    appState.handleExternalOpen(urls: urls)
+                },
+                onReopenWithoutVisibleWindows: { [appState] in
+                    appState.openNewEmptyWindow()
+                }
+            )
+        }()
+
         WindowGroup("MacArchiver", id: "archive", for: UUID.self) { $sessionID in
             ArchiveWindowHost(
                 appState: appState,
-                appDelegate: appDelegate,
                 sessionID: sessionID
             )
         } defaultValue: {
-            appState.createEmptySessionID()
+            UUID()
         }
         // External URL opening goes exclusively through AppDelegate.application(_:open:) per PLAN.md §3.1.
+        // The About window is presented via AboutWindowController (not a SwiftUI Window scene) so external
+        // file-open events can never be misrouted to About or restore About on launch.
         .handlesExternalEvents(matching: [])
         .commands {
             CommandGroup(replacing: .appInfo) {
@@ -25,43 +44,29 @@ struct MacArchiverApp: App {
                 FileMenuCommands(appState: appState)
             }
         }
-
-        Window("关于 MacArchiver", id: "about") {
-            AboutView()
-        }
-        .windowResizability(.contentSize)
     }
 }
 
 private struct ArchiveWindowHost: View {
     let appState: AppState
-    let appDelegate: AppDelegate
     let sessionID: UUID
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         MainWindowView(appState: appState, sessionID: sessionID)
             .onAppear {
-                appState.openWindowAction = { id in
+                appState.configureOpenWindow { id in
+                    NSApp.activate(ignoringOtherApps: true)
                     openWindow(id: "archive", value: id)
-                }
-                appDelegate.onOpenURLs = { urls in
-                    appState.handleExternalOpen(urls: urls)
-                }
-                let pending = appDelegate.flushPendingURLs()
-                if !pending.isEmpty {
-                    appState.handleExternalOpen(urls: pending)
                 }
             }
     }
 }
 
 private struct AboutMenuButton: View {
-    @Environment(\.openWindow) private var openWindow
-
     var body: some View {
         Button("关于 MacArchiver") {
-            openWindow(id: "about")
+            AboutWindowController.shared.show()
         }
     }
 }
@@ -82,8 +87,7 @@ private struct FileMenuCommands: View {
         .keyboardShortcut("o", modifiers: .command)
 
         Button("新建空窗口") {
-            let id = appState.createEmptySessionID()
-            openWindow(id: "archive", value: id)
+            openWindow(id: "archive", value: UUID())
         }
         .keyboardShortcut("n", modifiers: .command)
     }

@@ -97,4 +97,15 @@ struct InfoPlistVerificationTests {
         let plist = try loadPlist(at: entURL)
         #expect((plist["com.apple.security.app-sandbox"] as? Bool) == false)
     }
+
+    @Test("MacArchiverApp does not expose About as a SwiftUI Window scene and wires AppDelegate at App level")
+    func verifyExternalOpenSceneWiring() throws {
+        let appSourceURL = TestFixtures.projectRoot.appendingPathComponent("App/MacArchiverApp.swift")
+        let source = try String(contentsOf: appSourceURL, encoding: .utf8)
+        #expect(!source.contains("Window(\"关于 MacArchiver\""), "About must not be a SwiftUI Window scene that can capture external URL events")
+        #expect(source.contains("@Environment(\\.openWindow)"), "MacArchiverApp must capture openWindow at App level for cold-start external opens")
+        #expect(source.contains("appDelegate.configure("), "MacArchiverApp must configure AppDelegate before any window appears")
+        #expect(source.contains(".handlesExternalEvents(matching: [])"), "Main WindowGroup must keep handlesExternalEvents(matching: []) so AppDelegate owns deduplication")
+        #expect(!source.contains("createEmptySessionID()"), "WindowGroup defaultValue must be pure UUID() so SwiftUI does not leak phantom windowless sessions")
+    }
 }

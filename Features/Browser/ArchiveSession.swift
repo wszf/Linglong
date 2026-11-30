@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Observation
+import OSLog
 import Domain
 import EngineHost
 import ArchiveKit
@@ -15,6 +16,8 @@ public enum EntrySortKey: String, Sendable {
 @MainActor
 @Observable
 final class ArchiveSession: Identifiable {
+    private static let logger = Logger(subsystem: "com.wszf.MacArchiver", category: "session")
+
     let id: UUID
     let engine: SevenZipEngine?
     let extractVM = ExtractViewModel()
@@ -160,6 +163,8 @@ final class ArchiveSession: Identifiable {
                 }
                 self.isLoading = false
                 self.errorMessage = nil
+                let sampleEntries = result.entries.prefix(5).map(\.path).joined(separator: ", ")
+                Self.logger.info("Listed \(standardized.lastPathComponent, privacy: .public) [\(result.format.displayName, privacy: .public)] entries=\(result.entries.count, privacy: .public) sample=[\(sampleEntries, privacy: .public)]")
             } catch is CancellationError {
                 self.isLoading = false
             } catch ArchiveError.cancelled {

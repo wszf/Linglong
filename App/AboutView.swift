@@ -1,4 +1,39 @@
 import SwiftUI
+import AppKit
+import OSLog
+
+/// Presents the About window via AppKit so it is never a SwiftUI Scene that can capture
+/// external open-document events or be auto-restored by macOS window restoration.
+@MainActor
+final class AboutWindowController {
+    static let shared = AboutWindowController()
+
+    private static let logger = Logger(subsystem: "com.wszf.MacArchiver", category: "window")
+    private var window: NSWindow?
+
+    private init() {}
+
+    func show() {
+        Self.logger.info("Showing About window by explicit user action")
+        if let existing = window {
+            NSApp.activate(ignoringOtherApps: true)
+            existing.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let hostingController = NSHostingController(rootView: AboutView())
+        let panel = NSWindow(contentViewController: hostingController)
+        panel.title = "关于 MacArchiver"
+        panel.styleMask = [.titled, .closable]
+        panel.isReleasedWhenClosed = false
+        panel.isRestorable = false
+        panel.center()
+        self.window = panel
+
+        NSApp.activate(ignoringOtherApps: true)
+        panel.makeKeyAndOrderFront(nil)
+    }
+}
 
 struct AboutView: View {
     private let licenseText: String
