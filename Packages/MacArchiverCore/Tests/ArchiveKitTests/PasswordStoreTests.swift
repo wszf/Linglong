@@ -139,4 +139,28 @@ struct PasswordStoreTests {
         #expect(summary.succeededCount == 1)
         #expect(summary.failedCount == 0)
     }
+
+    @Test("LegacyKeychainPasswordStore migrates items from the pre-rename MacArchiver service name")
+    func migratesLegacyKeychainServiceName() {
+        let suffix = UUID().uuidString
+        let legacyID = "com.wszf.MacArchiver.test.\(suffix)"
+        let currentID = "com.wszf.Linglong.test.\(suffix)"
+        let fingerprint = "fp-\(suffix)"
+        let secret = "migrated-password-\(suffix)"
+
+        let legacyOnly = LegacyKeychainPasswordStore(bundleIdentifier: legacyID, legacyBundleIdentifier: nil)
+        legacyOnly.savePassword(secret, forFingerprint: fingerprint, archiveLabel: "legacy.tar.gz")
+        // If the login Keychain is unavailable (ad-hoc signing / denied access), skip rather than fail CI.
+        guard legacyOnly.retrievePassword(forFingerprint: fingerprint) == secret else {
+            return
+        }
+
+        let migrated = LegacyKeychainPasswordStore(bundleIdentifier: currentID, legacyBundleIdentifier: legacyID)
+        #expect(migrated.retrievePassword(forFingerprint: fingerprint) == secret)
+        #expect(migrated.service == "\(currentID).archive-password")
+
+        migrated.clearAllPasswords()
+        legacyOnly.clearAllPasswords()
+        #expect(migrated.retrievePassword(forFingerprint: fingerprint) == nil)
+    }
 }

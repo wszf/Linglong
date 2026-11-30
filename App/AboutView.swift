@@ -8,7 +8,7 @@ import OSLog
 final class AboutWindowController {
     static let shared = AboutWindowController()
 
-    private static let logger = Logger(subsystem: "com.wszf.MacArchiver", category: "window")
+    private static let logger = Logger(subsystem: "com.wszf.Linglong", category: "window")
     private var window: NSWindow?
 
     private init() {}
@@ -23,7 +23,7 @@ final class AboutWindowController {
 
         let hostingController = NSHostingController(rootView: AboutView())
         let panel = NSWindow(contentViewController: hostingController)
-        panel.title = "关于 MacArchiver"
+        panel.title = "关于玲珑"
         panel.styleMask = [.titled, .closable]
         panel.isReleasedWhenClosed = false
         panel.isRestorable = false
@@ -54,8 +54,11 @@ struct AboutView: View {
                     .font(.system(size: 40))
                     .foregroundStyle(.tint)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("MacArchiver")
+                    Text("玲珑")
                         .font(.title2.bold())
+                    Text("Linglong")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                     Text("原生 macOS 压缩包管理器（arm64）")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)

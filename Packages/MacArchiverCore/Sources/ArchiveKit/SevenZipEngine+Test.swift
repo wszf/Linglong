@@ -38,7 +38,7 @@ extension SevenZipEngine {
             executableURL: engineInfo.executableURL,
             arguments: args,
             stdinData: pw.stdinData,
-            preventSleepReason: "MacArchiver 正在测试 \(entryURL.lastPathComponent)",
+            preventSleepReason: "玲珑正在测试 \(entryURL.lastPathComponent)",
             onStdoutChunk: { chunk in
                 for update in parser.feed(chunk) {
                     progress?(update)
@@ -128,7 +128,7 @@ extension SevenZipEngine {
             producerArguments: producerArgs,
             consumerURL: engineInfo.executableURL,
             consumerArguments: consumerArgs,
-            preventSleepReason: "MacArchiver 正在测试 \(url.lastPathComponent)",
+            preventSleepReason: "玲珑正在测试 \(url.lastPathComponent)",
             onConsumerStdoutChunk: { chunk in
                 for update in parser.feed(chunk) {
                     progress?(update)

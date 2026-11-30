@@ -2,8 +2,8 @@ import SwiftUI
 import AppKit
 
 extension Notification.Name {
-    static let macArchiverFocusSearchField = Notification.Name("com.wszf.MacArchiver.focusSearchField")
-    static let macArchiverToggleQuickLook = Notification.Name("com.wszf.MacArchiver.toggleQuickLook")
+    static let macArchiverFocusSearchField = Notification.Name("com.wszf.Linglong.focusSearchField")
+    static let macArchiverToggleQuickLook = Notification.Name("com.wszf.Linglong.toggleQuickLook")
 }
 
 @main
@@ -32,7 +32,7 @@ struct MacArchiverApp: App {
             )
         }()
 
-        WindowGroup("MacArchiver", id: "archive", for: UUID.self) { $sessionID in
+        WindowGroup("玲珑", id: "archive", for: UUID.self) { $sessionID in
             ArchiveWindowHost(
                 appState: appState,
                 sessionID: sessionID
@@ -88,7 +88,7 @@ private struct ArchiveWindowHost: View {
 
 private struct AboutMenuButton: View {
     var body: some View {
-        Button("关于 MacArchiver") {
+        Button("关于玲珑") {
             AboutWindowController.shared.show()
         }
     }

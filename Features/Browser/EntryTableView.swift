@@ -95,7 +95,7 @@ private final class DragOutPromiseDelegate: NSObject, NSFilePromiseProviderDeleg
         self.requestPassword = requestPassword
         self.onBusyChanged = onBusyChanged
         let opQueue = OperationQueue()
-        opQueue.name = "com.wszf.MacArchiver.DragOutQueue"
+        opQueue.name = "com.wszf.Linglong.DragOutQueue"
         opQueue.qualityOfService = .userInitiated
         self.queue = opQueue
     }

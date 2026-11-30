@@ -27,7 +27,7 @@ public struct SevenZipEngineInfo: Sendable, Equatable {
 public struct SevenZipLocator: Sendable {
     public static let requiredRarCodecs: [String] = ["Rar1", "Rar2", "Rar3", "Rar5"]
 
-    /// Bundled helper location: `MacArchiver.app/Contents/Helpers/7zz`.
+    /// Bundled helper location: `Linglong.app/Contents/Helpers/7zz`.
     public static func bundledHelperURL(in bundle: Bundle = .main) -> URL {
         bundle.bundleURL
             .appendingPathComponent("Contents", isDirectory: true)

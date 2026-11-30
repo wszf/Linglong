@@ -96,7 +96,7 @@ extension SevenZipEngine {
         }
 
         // Write into a unique temporary file in the same directory so `replaceItemAt` is atomic on the same volume.
-        let tempName = ".MacArchiver-tmp-\(UUID().uuidString).\(request.options.format.fileExtension)"
+        let tempName = ".Linglong-tmp-\(UUID().uuidString).\(request.options.format.fileExtension)"
         let tempArchiveURL = parentDir.appendingPathComponent(tempName)
         defer {
             // If tempArchiveURL still exists (failure/cancellation), always remove it without touching destinationURL.
@@ -145,7 +145,7 @@ extension SevenZipEngine {
             arguments: args,
             currentDirectoryURL: plan.workingDirectoryURL,
             stdinData: pw.stdinData,
-            preventSleepReason: "MacArchiver 正在创建 \(destinationURL.lastPathComponent)",
+            preventSleepReason: "玲珑正在创建 \(destinationURL.lastPathComponent)",
             onStdoutChunk: { chunk in
                 for update in parser.feed(chunk) {
                     progress?(update)

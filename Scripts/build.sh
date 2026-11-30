@@ -32,7 +32,7 @@ xcodebuild \
     CODE_SIGN_IDENTITY="$SIGN_ID" \
     build
 
-APP_PATH="$DERIVED_DATA/Build/Products/$CONFIG/MacArchiver.app"
+APP_PATH="$DERIVED_DATA/Build/Products/$CONFIG/Linglong.app"
 HELPER_PATH="$APP_PATH/Contents/Helpers/7zz"
 LICENSE_PATH="$APP_PATH/Contents/Resources/7zip-License.txt"
 

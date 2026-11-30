@@ -51,7 +51,7 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Text("仅清除由 MacArchiver 存入钥匙串的压缩包密码记录（按文件指纹索引）。")
+                Text("仅清除由玲珑存入钥匙串的压缩包密码记录（按文件指纹索引）。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

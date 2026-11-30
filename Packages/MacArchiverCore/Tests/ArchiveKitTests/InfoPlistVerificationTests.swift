@@ -192,7 +192,10 @@ struct InfoPlistVerificationTests {
             let msg = try #require(svc["NSMessage"] as? String)
             seenMessages.insert(msg)
             let menu = try #require(svc["NSMenuItem"] as? [String: String])
-            #expect(menu["default"]?.isEmpty == false)
+            let menuTitle = try #require(menu["default"])
+            #expect(menuTitle.hasPrefix("玲珑："), "Finder service menu must use display name 玲珑, got \(menuTitle)")
+            let portName = try #require(svc["NSPortName"] as? String)
+            #expect(portName == "Linglong")
             let sendTypes = Set((svc["NSSendTypes"] as? [String]) ?? [])
             #expect(sendTypes.contains("NSFilenamesPboardType"))
             let sendFileTypes = Set((svc["NSSendFileTypes"] as? [String]) ?? [])
@@ -223,12 +226,31 @@ struct InfoPlistVerificationTests {
         try verifyInfoPlist(at: plistURL)
     }
 
-    @Test("Built MacArchiver.app Info.plist (when present) passes identical §8 assertions")
+    @Test("Built Linglong.app Info.plist (when present) passes identical §8 assertions")
     func verifyBuiltAppInfoPlistIfPresent() throws {
         let builtPlistURL = TestFixtures.projectRoot
-            .appendingPathComponent("build/DerivedData/Build/Products/Debug/MacArchiver.app/Contents/Info.plist")
+            .appendingPathComponent("build/DerivedData/Build/Products/Debug/Linglong.app/Contents/Info.plist")
         if FileManager.default.fileExists(atPath: builtPlistURL.path) {
             try verifyInfoPlist(at: builtPlistURL)
+        }
+    }
+
+
+    @Test("User-visible branding is 玲珑 / Linglong and the bundle identifier last segment is Linglong")
+    func verifyLinglongBranding() throws {
+        let plistURL = TestFixtures.projectRoot.appendingPathComponent("App/Info.plist")
+        let plist = try loadPlist(at: plistURL)
+        #expect(plist["CFBundleDisplayName"] as? String == "玲珑")
+        #expect(plist["CFBundleName"] as? String == "玲珑")
+
+        let builtPlistURL = TestFixtures.projectRoot
+            .appendingPathComponent("build/DerivedData/Build/Products/Debug/Linglong.app/Contents/Info.plist")
+        if FileManager.default.fileExists(atPath: builtPlistURL.path) {
+            let built = try loadPlist(at: builtPlistURL)
+            #expect(built["CFBundleDisplayName"] as? String == "玲珑")
+            #expect(built["CFBundleName"] as? String == "玲珑")
+            #expect(built["CFBundleIdentifier"] as? String == "com.wszf.Linglong")
+            #expect(built["CFBundleExecutable"] as? String == "Linglong")
         }
     }
 
@@ -244,6 +266,8 @@ struct InfoPlistVerificationTests {
         let appSourceURL = TestFixtures.projectRoot.appendingPathComponent("App/MacArchiverApp.swift")
         let source = try String(contentsOf: appSourceURL, encoding: .utf8)
         #expect(!source.contains("Window(\"关于 MacArchiver\""), "About must not be a SwiftUI Window scene that can capture external URL events")
+        #expect(!source.contains("Window(\"关于玲珑\""), "About must not be a SwiftUI Window scene that can capture external URL events")
+        #expect(source.contains("关于玲珑"), "About menu/window title should use 玲珑")
         #expect(source.contains("@Environment(\\.openWindow)"), "MacArchiverApp must capture openWindow at App level for cold-start external opens")
         #expect(source.contains("appDelegate.configure("), "MacArchiverApp must configure AppDelegate before any window appears")
         #expect(source.contains(".handlesExternalEvents(matching: [])"), "Main WindowGroup must keep handlesExternalEvents(matching: []) so AppDelegate owns deduplication")

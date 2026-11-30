@@ -8,7 +8,7 @@ public final class PrivateTempDirectory: @unchecked Sendable {
 
     public init(prefix: String = "job") throws {
         let base = FileManager.default.temporaryDirectory
-            .appendingPathComponent("com.wszf.MacArchiver", isDirectory: true)
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "com.wszf.Linglong", isDirectory: true)
         let dirName = "\(prefix)-\(UUID().uuidString)"
         let target = base.appendingPathComponent(dirName, isDirectory: true)
 

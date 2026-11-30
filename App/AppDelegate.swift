@@ -6,7 +6,7 @@ import OSLog
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private static let logger = Logger(subsystem: "com.wszf.MacArchiver", category: "open")
+    private static let logger = Logger(subsystem: "com.wszf.Linglong", category: "open")
 
     private let urlQueue = ExternalURLQueue()
     let servicesProvider = FinderServicesProvider()

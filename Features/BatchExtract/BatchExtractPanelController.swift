@@ -205,7 +205,7 @@ final class BatchExtractPanelController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        panel.title = "MacArchiver 批量解压"
+        panel.title = "玲珑 批量解压"
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.level = .floating

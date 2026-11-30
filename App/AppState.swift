@@ -9,7 +9,7 @@ import ArchiveKit
 @MainActor
 @Observable
 final class AppState {
-    private static let logger = Logger(subsystem: "com.wszf.MacArchiver", category: "open")
+    private static let logger = Logger(subsystem: "com.wszf.Linglong", category: "open")
 
     enum EngineStatus: Equatable {
         case ready(SevenZipEngineInfo)

@@ -17,7 +17,7 @@ final class FinderServicesProvider: NSObject {
         let urls: [URL]
     }
 
-    private static let logger = Logger(subsystem: "com.wszf.MacArchiver", category: "services")
+    private static let logger = Logger(subsystem: "com.wszf.Linglong", category: "services")
 
     private var handler: ((ServiceKind, [URL]) -> Void)?
     private var pendingInvocations: [PendingInvocation] = []

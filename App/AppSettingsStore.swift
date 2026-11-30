@@ -7,11 +7,18 @@ import Domain
 @Observable
 final class AppSettingsStore {
     private enum Keys {
-        static let defaultFallbackEncoding = "MacArchiver.settings.defaultFallbackEncoding"
-        static let defaultDestinationPreference = "MacArchiver.settings.defaultDestinationPreference"
-        static let defaultRootFolderPolicy = "MacArchiver.settings.defaultRootFolderPolicy"
-        static let revealInFinderWhenDone = "MacArchiver.settings.revealInFinderWhenDone"
-        static let moveArchiveToTrashAfterExtract = "MacArchiver.settings.moveArchiveToTrashAfterExtract"
+        static let defaultFallbackEncoding = "Linglong.settings.defaultFallbackEncoding"
+        static let defaultDestinationPreference = "Linglong.settings.defaultDestinationPreference"
+        static let defaultRootFolderPolicy = "Linglong.settings.defaultRootFolderPolicy"
+        static let revealInFinderWhenDone = "Linglong.settings.revealInFinderWhenDone"
+        static let moveArchiveToTrashAfterExtract = "Linglong.settings.moveArchiveToTrashAfterExtract"
+
+        static let legacyDefaultFallbackEncoding = "MacArchiver.settings.defaultFallbackEncoding"
+        static let legacyDefaultDestinationPreference = "MacArchiver.settings.defaultDestinationPreference"
+        static let legacyDefaultRootFolderPolicy = "MacArchiver.settings.defaultRootFolderPolicy"
+        static let legacyRevealInFinderWhenDone = "MacArchiver.settings.revealInFinderWhenDone"
+        static let legacyMoveArchiveToTrashAfterExtract = "MacArchiver.settings.moveArchiveToTrashAfterExtract"
+        static let didMigrateFromMacArchiver = "Linglong.didMigratePreferencesFromMacArchiver"
     }
 
     private let defaults: UserDefaults
@@ -55,6 +62,7 @@ final class AppSettingsStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        Self.migrateLegacyKeysIfNeeded(in: defaults)
         if let raw = defaults.string(forKey: Keys.defaultFallbackEncoding),
            let parsed = FilenameEncoding(rawValue: raw),
            parsed != .auto {
@@ -84,5 +92,34 @@ final class AppSettingsStore {
         }
 
         self.moveArchiveToTrashAfterExtract = defaults.bool(forKey: Keys.moveArchiveToTrashAfterExtract)
+    }
+
+
+    /// Copies `MacArchiver.settings.*` values into `Linglong.settings.*` once, then prefers the new keys.
+    /// Also imports values from the previous bundle-id defaults domain (`com.wszf.MacArchiver`).
+    static func migrateLegacyKeysIfNeeded(in defaults: UserDefaults) {
+        guard defaults.bool(forKey: Keys.didMigrateFromMacArchiver) == false else { return }
+
+        let pairs: [(legacy: String, current: String)] = [
+            (Keys.legacyDefaultFallbackEncoding, Keys.defaultFallbackEncoding),
+            (Keys.legacyDefaultDestinationPreference, Keys.defaultDestinationPreference),
+            (Keys.legacyDefaultRootFolderPolicy, Keys.defaultRootFolderPolicy),
+            (Keys.legacyRevealInFinderWhenDone, Keys.revealInFinderWhenDone),
+            (Keys.legacyMoveArchiveToTrashAfterExtract, Keys.moveArchiveToTrashAfterExtract),
+            ("MacArchiver.lastExtractDestinationPath", "Linglong.lastExtractDestinationPath"),
+        ]
+
+        let legacyDomain = UserDefaults(suiteName: "com.wszf.MacArchiver")
+        for pair in pairs {
+            if defaults.object(forKey: pair.current) != nil { continue }
+            if let value = defaults.object(forKey: pair.legacy) {
+                defaults.set(value, forKey: pair.current)
+            } else if let value = legacyDomain?.object(forKey: pair.legacy) {
+                defaults.set(value, forKey: pair.current)
+            } else if let value = legacyDomain?.object(forKey: pair.current) {
+                defaults.set(value, forKey: pair.current)
+            }
+        }
+        defaults.set(true, forKey: Keys.didMigrateFromMacArchiver)
     }
 }

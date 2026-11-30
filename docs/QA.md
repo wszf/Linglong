@@ -1,4 +1,4 @@
-# MacArchiver 手动验收清单（QA）
+# 玲珑（Linglong）手动验收清单（QA）
 
 按 `PLAN.md` §6.3 与 §8 整理，适用于构建完成后在 macOS 上逐项人工核验。
 
@@ -8,18 +8,18 @@
 # 构建并运行全部自动测试
 Scripts/test.sh
 
-# 刷新 LaunchServices 注册（使 Finder 识别 MacArchiver 的文档类型）
+# 刷新 LaunchServices 注册（使 Finder 识别玲珑的文档类型）
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \
-  build/DerivedData/Build/Products/Debug/MacArchiver.app
+  build/DerivedData/Build/Products/Debug/Linglong.app
 ```
 
-> 若双击 `.zip` / `.tar.gz` 等格式时系统仍默认使用「归档实用工具」，请在 Finder 中右键该类型文件 → **显示简介** → **打开方式** → 选择 **MacArchiver** → 点击 **全部更改…**。
+> 若双击 `.zip` / `.tar.gz` 等格式时系统仍默认使用「归档实用工具」，请在 Finder 中右键该类型文件 → **显示简介** → **打开方式** → 选择 **玲珑** → 点击 **全部更改…**。
 
 ---
 
 ## 1. Finder 双击与打开方式（C8）
 
-在应用**未启动（冷启动）**与**已运行（热启动）**两种状态下，分别验证双击或右键「打开方式 → MacArchiver」：
+在应用**未启动（冷启动）**与**已运行（热启动）**两种状态下，分别验证双击或右键「打开方式 → 玲珑」：
 
 - [ ] `.zip`（例如 `Tests/Fixtures/sample.zip`）
 - [ ] `.rar` — RAR4（`Tests/Fixtures/sample_rar4.rar`）
@@ -95,8 +95,8 @@ Scripts/test.sh
 
 ## 8. 进程与许可证合规检查
 
-- [ ] 全部窗口关闭或退出应用后，运行 `pgrep -fl MacArchiver.*7zz` 无残留 `7zz` 子进程
-- [ ] 菜单「MacArchiver → 关于 MacArchiver」展示官方 7-Zip 的 LGPL-2.1-or-later + BSD-3-Clause + unRAR 许可声明及 `7zip-License.txt` 原文
+- [ ] 全部窗口关闭或退出应用后，运行 `pgrep -fl Linglong.*7zz` 无残留 `7zz` 子进程
+- [ ] 菜单「玲珑 → 关于玲珑」展示官方 7-Zip 的 LGPL-2.1-or-later + BSD-3-Clause + unRAR 许可声明及 `7zip-License.txt` 原文
 
 ---
 
@@ -105,7 +105,7 @@ Scripts/test.sh
 刷新 LaunchServices 后检查：
 
 - [ ] Finder「打开方式」中可看到 MacArchiver（`Alternate`，未抢占系统默认）：`.cab`、`.iso`、`.dmg`、`.wim`、`.chm`、`.lzh`、`.arj`、`.cpio`、`.cpgz`、`.xar`、`.zst`、`.tar.zst`、`.Z`、`.tar.Z`、`.lzma`、`.deb`、`.rpm`、`.zipx`、`.jar`、`.apk`、`.cbz`、`.cbr`、`.001`、`.z01`、`.r00`
-- [ ] 确认 `.iso` / `.dmg` 双击默认仍由系统 DiskImageMounter 挂载；通过右键「打开方式 → MacArchiver」可只读浏览其内层文件列表
+- [ ] 确认 `.iso` / `.dmg` 双击默认仍由系统 DiskImageMounter 挂载；通过右键「打开方式 → 玲珑」可只读浏览其内层文件列表
 - [ ] 确认 `.docx` / `.xlsx` / `.pdf` / `.epub` / `.pkg` / `.exe` / `.a` 未出现在 Finder「打开方式」自动注册列表；但通过应用内「文件 → 打开…」或拖入窗口可 best-effort 打开 `.epub` / `.pkg` / `.exe` / `.a`
 - [ ] 打开 `.cpgz`（`Tests/Fixtures/sample.cpgz`）正常列出外层 `.cpio` 条目而不报错
 
@@ -125,7 +125,7 @@ Scripts/test.sh
 - [ ] 打开含 `0x5C` 尾字节的 Shift-JIS ZIP（如 `表.txt`）或 GBK ZIP：列表显示正确文件名，解压与拖出到桌面均不出现多余反斜杠或空目录残留
 - [ ] 切换工具栏「编码」菜单（如 GB18030 / Big5 / Shift-JIS / EUC-KR）：列表即时刷新且解压使用所选编码
 - [ ] 打开 `.7z` / `.rar` / UTF-8 ZIP：7z/RAR 编码菜单置灰不可用，UTF-8 ZIP 切换编码不破坏带 UTF-8 标记的条目
-- [ ] 打开「MacArchiver → 设置…（`⌘,`）」：可修改「默认回退编码」（默认 GB18030），重启后配置持久化且不影响 Finder「打开方式」路由
+- [ ] 打开「玲珑 → 设置…（`⌘,`）」：可修改「默认回退编码」（默认 GB18030），重启后配置持久化且不影响 Finder「打开方式」路由
 
 ---
 
@@ -158,18 +158,18 @@ Scripts/test.sh
 ```bash
 # 1. 注册当前构建到 LaunchServices
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \
-  build/DerivedData/Build/Products/Debug/MacArchiver.app
+  build/DerivedData/Build/Products/Debug/Linglong.app
 
 # 2. 刷新系统 Services 菜单缓存
 /System/Library/CoreServices/pbs -update
 
 # 3. 核验 LaunchServices 命中的是本仓库构建路径
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump \
-  | grep -A 3 "com.wszf.MacArchiver"
+  | grep -A 3 "com.wszf.Linglong"
 ```
 
 验收项：
-- [ ] Finder 中选中 1 个或多个压缩包右键「服务」可见三项：「MacArchiver：解压到当前文件夹」「MacArchiver：解压到桌面」「MacArchiver：解压到…」
+- [ ] Finder 中选中 1 个或多个压缩包右键「服务」可见三项：「玲珑：解压到当前文件夹」「玲珑：解压到桌面」「玲珑：解压到…」
 - [ ] Finder 中选中普通 `.txt` / `.png` / 文件夹右键「服务」**不出现**上述三项
 - [ ] 冷启动直接通过 Finder 服务解压：仅出现浮动批量进度面板，不残留多余空白主窗口，且不误弹「关于」窗口
 - [ ] Finder 多选分卷组（如 `.7z.001` + `.7z.002`）右键解压：只解压一次，不重复建两份目录
@@ -200,7 +200,7 @@ Scripts/test.sh
 
 - [ ] 打开 `Tests/Fixtures/encrypted_headers.7z` 或 `encrypted_zip_aes.zip`：密码弹窗中「记住此压缩包的密码（存入钥匙串）」**默认未勾选**
 - [ ] 勾选「记住此压缩包的密码」并输入正确密码（`secret123`），关闭窗口后重新打开（或将文件改名拷贝到另一目录后打开，或通过 Finder 服务批量解压）：自动读取已保存密码无需重复输入
-- [ ] 在「MacArchiver → 设置… → 密码管理」点击「清除已保存的压缩包密码」，重新打开同一加密包时恢复为需要手动输入密码
+- [ ] 在「玲珑 → 设置… → 密码管理」点击「清除已保存的压缩包密码」，重新打开同一加密包时恢复为需要手动输入密码
 - [ ] 确认日志输出与 `UserDefaults` 中不包含任何明文密码
 
 ---

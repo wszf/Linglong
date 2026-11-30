@@ -459,7 +459,7 @@ public enum VolumeSetResolver {
         }()
 
         if posixCode == EACCES || posixCode == EPERM {
-            return "无法读取所在目录「\(directoryURL.lastPathComponent)」中的其余分卷（系统隐私权限受限）。请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许 MacArchiver 访问该目录。"
+            return "无法读取所在目录「\(directoryURL.lastPathComponent)」中的其余分卷（系统隐私权限受限）。请在「系统设置 → 隐私与安全性 → 文件与文件夹」中允许玲珑访问该目录。"
         }
         return nil
     }

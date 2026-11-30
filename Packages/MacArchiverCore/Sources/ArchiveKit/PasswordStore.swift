@@ -77,14 +77,104 @@ public protocol PasswordStore: Sendable {
 /// Silently degrades on any Keychain error (`errSecMissingEntitlement`, user denial, CDHash mismatch, etc.)
 /// and NEVER logs password values.
 public final class LegacyKeychainPasswordStore: PasswordStore, @unchecked Sendable {
-    public let service: String
+    public static let currentBundleIdentifier = "com.wszf.Linglong"
+    public static let legacyBundleIdentifier = "com.wszf.MacArchiver"
 
-    public init(bundleIdentifier: String? = Bundle.main.bundleIdentifier) {
-        let baseID = (bundleIdentifier?.isEmpty == false) ? bundleIdentifier! : "com.wszf.MacArchiver"
+    public let service: String
+    public let legacyService: String?
+
+    public init(
+        bundleIdentifier: String? = Bundle.main.bundleIdentifier,
+        legacyBundleIdentifier: String? = LegacyKeychainPasswordStore.legacyBundleIdentifier
+    ) {
+        let baseID = (bundleIdentifier?.isEmpty == false) ? bundleIdentifier! : Self.currentBundleIdentifier
         self.service = "\(baseID).archive-password"
+        if let legacy = legacyBundleIdentifier, !legacy.isEmpty, legacy != baseID {
+            self.legacyService = "\(legacy).archive-password"
+        } else {
+            self.legacyService = nil
+        }
+        migrateLegacyItemsIfNeeded()
     }
 
     public func retrievePassword(forFingerprint fingerprint: String) -> String? {
+        if let password = copyPassword(service: service, fingerprint: fingerprint) {
+            return password
+        }
+        guard let legacyService,
+              let password = copyPassword(service: legacyService, fingerprint: fingerprint) else {
+            return nil
+        }
+        // Promote the legacy record into the current service so subsequent reads hit the new name.
+        savePassword(password, forFingerprint: fingerprint, archiveLabel: fingerprint)
+        return password
+    }
+
+    public func savePassword(_ password: String, forFingerprint fingerprint: String, archiveLabel: String) {
+        guard !password.isEmpty, let secretData = password.data(using: .utf8) else { return }
+
+        let baseQuery: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: service,
+            kSecAttrAccount: fingerprint,
+        ]
+
+        var addQuery = baseQuery
+        addQuery[kSecValueData] = secretData
+        addQuery[kSecAttrLabel] = "玲珑: \(archiveLabel)"
+
+        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
+        if addStatus == errSecDuplicateItem {
+            let attrsToUpdate: [CFString: Any] = [
+                kSecValueData: secretData,
+                kSecAttrLabel: "玲珑: \(archiveLabel)",
+            ]
+            _ = SecItemUpdate(baseQuery as CFDictionary, attrsToUpdate as CFDictionary)
+        }
+        // Any other error (errSecMissingEntitlement, errSecAuthFailed, etc.) is silently ignored (graceful fallback).
+    }
+
+    public func deletePassword(forFingerprint fingerprint: String) {
+        deletePassword(service: service, fingerprint: fingerprint)
+        if let legacyService {
+            deletePassword(service: legacyService, fingerprint: fingerprint)
+        }
+    }
+
+    public func clearAllPasswords() {
+        deleteAll(in: service)
+        if let legacyService {
+            deleteAll(in: legacyService)
+        }
+    }
+
+    /// Copies generic-password items from the pre-rename service (`com.wszf.MacArchiver.archive-password`)
+    /// into the current service. Existing current-service records are left untouched. Failures are silent.
+    private func migrateLegacyItemsIfNeeded() {
+        guard let legacyService else { return }
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: legacyService,
+            kSecReturnAttributes: true,
+            kSecReturnData: true,
+            kSecMatchLimit: kSecMatchLimitAll,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess, let items = result as? [[CFString: Any]] else { return }
+        for item in items {
+            guard let account = item[kSecAttrAccount] as? String,
+                  let data = item[kSecValueData] as? Data,
+                  let password = String(data: data, encoding: .utf8),
+                  !account.isEmpty, !password.isEmpty else { continue }
+            if copyPassword(service: service, fingerprint: account) == nil {
+                let label = (item[kSecAttrLabel] as? String) ?? account
+                savePassword(password, forFingerprint: account, archiveLabel: label)
+            }
+        }
+    }
+
+    private func copyPassword(service: String, fingerprint: String) -> String? {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -103,31 +193,7 @@ public final class LegacyKeychainPasswordStore: PasswordStore, @unchecked Sendab
         return password
     }
 
-    public func savePassword(_ password: String, forFingerprint fingerprint: String, archiveLabel: String) {
-        guard !password.isEmpty, let secretData = password.data(using: .utf8) else { return }
-
-        let baseQuery: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: fingerprint,
-        ]
-
-        var addQuery = baseQuery
-        addQuery[kSecValueData] = secretData
-        addQuery[kSecAttrLabel] = "MacArchiver: \(archiveLabel)"
-
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        if addStatus == errSecDuplicateItem {
-            let attrsToUpdate: [CFString: Any] = [
-                kSecValueData: secretData,
-                kSecAttrLabel: "MacArchiver: \(archiveLabel)",
-            ]
-            _ = SecItemUpdate(baseQuery as CFDictionary, attrsToUpdate as CFDictionary)
-        }
-        // Any other error (errSecMissingEntitlement, errSecAuthFailed, etc.) is silently ignored (graceful fallback).
-    }
-
-    public func deletePassword(forFingerprint fingerprint: String) {
+    private func deletePassword(service: String, fingerprint: String) {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,
@@ -136,7 +202,7 @@ public final class LegacyKeychainPasswordStore: PasswordStore, @unchecked Sendab
         _ = SecItemDelete(query as CFDictionary)
     }
 
-    public func clearAllPasswords() {
+    private func deleteAll(in service: String) {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: service,

@@ -12,7 +12,7 @@ if ! "$ROOT_DIR/Scripts/fetch-7zz.sh" --verify-only >/dev/null 2>&1; then
 fi
 
 # 2. Build macOS app first so built Info.plist is also verified by tests
-echo "Building MacArchiver.app..."
+echo "Building Linglong.app..."
 "$ROOT_DIR/Scripts/build.sh"
 
 # 3. Run SwiftPM package tests (includes built Info.plist verification)

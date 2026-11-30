@@ -13,7 +13,15 @@ final class ExtractViewModel {
         let continuation: CheckedContinuation<ConflictResolution, Never>
     }
 
-    private static let lastDestinationKey = "MacArchiver.lastExtractDestinationPath"
+    private static let lastDestinationKey = "Linglong.lastExtractDestinationPath"
+    private static let legacyLastDestinationKey = "MacArchiver.lastExtractDestinationPath"
+
+    private static func storedLastDestinationPath() -> String? {
+        AppSettingsStore.migrateLegacyKeysIfNeeded(in: .standard)
+        return UserDefaults.standard.string(forKey: lastDestinationKey)
+            ?? UserDefaults.standard.string(forKey: legacyLastDestinationKey)
+    }
+
 
     var isPresentingOptions = false
     var extractSelectedOnly = false
@@ -36,7 +44,7 @@ final class ExtractViewModel {
     private var extractTask: Task<Void, Never>?
 
     init() {
-        if let saved = UserDefaults.standard.string(forKey: Self.lastDestinationKey),
+        if let saved = Self.storedLastDestinationPath(),
            FileManager.default.fileExists(atPath: saved) {
             self.destinationURL = URL(fileURLWithPath: saved, isDirectory: true)
         } else {
@@ -66,7 +74,7 @@ final class ExtractViewModel {
         }
 
         if let archiveURL {
-            let lastUsed = UserDefaults.standard.string(forKey: Self.lastDestinationKey).map {
+            let lastUsed = Self.storedLastDestinationPath().map {
                 URL(fileURLWithPath: $0, isDirectory: true)
             }
             let pref = settings?.defaultDestinationPreference ?? .archiveDirectory

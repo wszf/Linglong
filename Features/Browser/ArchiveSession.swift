@@ -16,7 +16,7 @@ public enum EntrySortKey: String, Sendable {
 @MainActor
 @Observable
 final class ArchiveSession: Identifiable {
-    private static let logger = Logger(subsystem: "com.wszf.MacArchiver", category: "session")
+    private static let logger = Logger(subsystem: "com.wszf.Linglong", category: "session")
 
     let id: UUID
     let engine: SevenZipEngine?
@@ -99,7 +99,7 @@ final class ArchiveSession: Identifiable {
         if let archiveURL {
             return archiveURL.lastPathComponent
         }
-        return "MacArchiver"
+        return "玲珑"
     }
 
     var pathComponents: [(title: String, path: String)] {

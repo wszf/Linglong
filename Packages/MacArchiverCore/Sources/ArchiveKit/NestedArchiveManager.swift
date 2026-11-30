@@ -104,7 +104,7 @@ public struct NestedArchiveManager: Sendable {
         return nil
     }
 
-    /// Returns true if `entry` is a regular file whose name matches an archive format openable in MacArchiver.
+    /// Returns true if `entry` is a regular file whose name matches an archive format openable in Linglong.
     public static func isOpenableNestedArchive(entry: ArchiveEntry) -> Bool {
         guard !entry.isDirectory, !entry.isSymbolicLink else { return false }
         let pseudoURL = URL(fileURLWithPath: entry.name)

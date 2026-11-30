@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>MacArchiver</string>
+    <string>玲珑</string>
     <key>CFBundleExecutable</key>
     <string>$(EXECUTABLE_NAME)</string>
     <key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>$(PRODUCT_NAME)</string>
+    <string>玲珑</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -25,7 +25,7 @@
     <key>LSMinimumSystemVersion</key>
     <string>$(MACOSX_DEPLOYMENT_TARGET)</string>
     <key>NSHumanReadableCopyright</key>
-    <string>MacArchiver. Bundled 7-Zip (7zz) is licensed under GNU LGPL-2.1-or-later, BSD-3-Clause, and the unRAR restriction.</string>
+    <string>玲珑（Linglong）。Bundled 7-Zip (7zz) is licensed under GNU LGPL-2.1-or-later, BSD-3-Clause, and the unRAR restriction.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 
@@ -824,12 +824,12 @@
             <key>NSMenuItem</key>
             <dict>
                 <key>default</key>
-                <string>MacArchiver：解压到当前文件夹</string>
+                <string>玲珑：解压到当前文件夹</string>
             </dict>
             <key>NSMessage</key>
             <string>extractToCurrentFolder</string>
             <key>NSPortName</key>
-            <string>MacArchiver</string>
+            <string>Linglong</string>
             <key>NSSendTypes</key>
             <array>
                 <string>NSFilenamesPboardType</string>
@@ -883,12 +883,12 @@
             <key>NSMenuItem</key>
             <dict>
                 <key>default</key>
-                <string>MacArchiver：解压到桌面</string>
+                <string>玲珑：解压到桌面</string>
             </dict>
             <key>NSMessage</key>
             <string>extractToDesktop</string>
             <key>NSPortName</key>
-            <string>MacArchiver</string>
+            <string>Linglong</string>
             <key>NSSendTypes</key>
             <array>
                 <string>NSFilenamesPboardType</string>
@@ -942,12 +942,12 @@
             <key>NSMenuItem</key>
             <dict>
                 <key>default</key>
-                <string>MacArchiver：解压到…</string>
+                <string>玲珑：解压到…</string>
             </dict>
             <key>NSMessage</key>
             <string>extractToChosenFolder</string>
             <key>NSPortName</key>
-            <string>MacArchiver</string>
+            <string>Linglong</string>
             <key>NSSendTypes</key>
             <array>
                 <string>NSFilenamesPboardType</string>

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_PATH="${1:-$ROOT_DIR/build/DerivedData/Build/Products/Debug/MacArchiver.app}"
+APP_PATH="${1:-$ROOT_DIR/build/DerivedData/Build/Products/Debug/Linglong.app}"
 
 if [[ ! -d "$APP_PATH" ]]; then
     echo "ERROR: Built app not found at $APP_PATH. Run Scripts/build.sh first." >&2
@@ -11,14 +11,14 @@ fi
 
 TEST_DIR="$(mktemp -d /tmp/macarchiver_openwith_verify.XXXXXX)"
 quit_app() {
-    osascript -e 'tell application id "com.wszf.MacArchiver" to quit' >/dev/null 2>&1 || true
+    osascript -e 'tell application id "com.wszf.Linglong" to quit' >/dev/null 2>&1 || true
     for _ in {1..15}; do
-        if ! pgrep -x MacArchiver >/dev/null 2>&1; then
+        if ! pgrep -x Linglong >/dev/null 2>&1; then
             return 0
         fi
         sleep 0.1
     done
-    pkill -x MacArchiver 2>/dev/null || true
+    pkill -x Linglong 2>/dev/null || true
     sleep 0.3
 }
 
@@ -58,7 +58,8 @@ guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String:
 
 var visibleWindows: [(width: Double, height: Double)] = []
 for w in list {
-    guard (w[kCGWindowOwnerName as String] as? String) == "MacArchiver" else { continue }
+    let owner = w[kCGWindowOwnerName as String] as? String ?? ""
+    guard owner == "玲珑" || owner == "Linglong" else { continue }
     let layer = w[kCGWindowLayer as String] as? Int ?? -1
     let onScreen = w[kCGWindowIsOnscreen as String] as? Bool ?? false
     guard layer == 0 && onScreen else { continue }
@@ -71,7 +72,7 @@ for w in list {
     }
 }
 
-print("[\(label)] visible MacArchiver windows (\(visibleWindows.count)): \(visibleWindows.map { "\(Int($0.width))x\(Int($0.height))" }.joined(separator: ", "))")
+print("[\(label)] visible Linglong windows (\(visibleWindows.count)): \(visibleWindows.map { "\(Int($0.width))x\(Int($0.height))" }.joined(separator: ", "))")
 
 for win in visibleWindows {
     // About window is fixed 560x420 content (~560x452 window); archive browser has minWidth=760, minHeight=480.
@@ -95,7 +96,7 @@ wait_for_log() {
     local attempts=20
     for ((i = 1; i <= attempts; i++)); do
         local out
-        out="$(/usr/bin/log show --info --start "$since" --predicate 'subsystem == "com.wszf.MacArchiver"' --style compact 2>/dev/null || true)"
+        out="$(/usr/bin/log show --info --start "$since" --predicate 'subsystem == "com.wszf.Linglong"' --style compact 2>/dev/null || true)"
         if grep -q "$pattern" <<<"$out"; then
             echo "[$label] log matched: $(grep "$pattern" <<<"$out" | tail -n 1)"
             return 0
@@ -103,14 +104,14 @@ wait_for_log() {
         sleep 0.25
     done
     echo "FAIL [$label]: Did not observe expected log pattern '$pattern'" >&2
-    /usr/bin/log show --info --start "$since" --predicate 'subsystem == "com.wszf.MacArchiver"' --style compact 2>/dev/null >&2 || true
+    /usr/bin/log show --info --start "$since" --predicate 'subsystem == "com.wszf.Linglong"' --style compact 2>/dev/null >&2 || true
     exit 1
 }
 
 assert_no_about_log() {
     local since="$1"
     local out
-    out="$(/usr/bin/log show --info --start "$since" --predicate 'subsystem == "com.wszf.MacArchiver"' --style compact 2>/dev/null || true)"
+    out="$(/usr/bin/log show --info --start "$since" --predicate 'subsystem == "com.wszf.Linglong"' --style compact 2>/dev/null || true)"
     if grep -q "Showing About window" <<<"$out"; then
         echo "FAIL: About window was opened unexpectedly!" >&2
         exit 1
@@ -119,7 +120,7 @@ assert_no_about_log() {
 
 START_TS="$(date '+%Y-%m-%d %H:%M:%S')"
 
-echo "=== 1. Cold start: open -a MacArchiver.app -- verify-one.tar.gz ==="
+echo "=== 1. Cold start: open -a Linglong.app -- verify-one.tar.gz ==="
 quit_app
 open -a "$APP_PATH" -- "$ARCHIVE1"
 sleep 2
