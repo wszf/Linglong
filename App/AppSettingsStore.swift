@@ -11,6 +11,7 @@ final class AppSettingsStore {
         static let defaultDestinationPreference = "MacArchiver.settings.defaultDestinationPreference"
         static let defaultRootFolderPolicy = "MacArchiver.settings.defaultRootFolderPolicy"
         static let revealInFinderWhenDone = "MacArchiver.settings.revealInFinderWhenDone"
+        static let moveArchiveToTrashAfterExtract = "MacArchiver.settings.moveArchiveToTrashAfterExtract"
     }
 
     private let defaults: UserDefaults
@@ -46,6 +47,12 @@ final class AppSettingsStore {
         }
     }
 
+    var moveArchiveToTrashAfterExtract: Bool {
+        didSet {
+            defaults.set(moveArchiveToTrashAfterExtract, forKey: Keys.moveArchiveToTrashAfterExtract)
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let raw = defaults.string(forKey: Keys.defaultFallbackEncoding),
@@ -75,5 +82,7 @@ final class AppSettingsStore {
         } else {
             self.revealInFinderWhenDone = true
         }
+
+        self.moveArchiveToTrashAfterExtract = defaults.bool(forKey: Keys.moveArchiveToTrashAfterExtract)
     }
 }

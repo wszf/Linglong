@@ -229,6 +229,7 @@ struct ArchiveBrowserView: View {
                     currentEncoding: listing.selectedEncoding,
                     resolvedEncoding: listing.resolvedEncoding,
                     sampleEntryNames: Array(listing.entries.filter { !$0.isSynthetic }.prefix(3).map(\.path)),
+                    isNestedTemporaryArchive: session.isNestedTemporaryArchive,
                     onSelectEncoding: { newEncoding in
                         session.selectFilenameEncoding(newEncoding)
                     },
@@ -241,6 +242,7 @@ struct ArchiveBrowserView: View {
                             listing: activeListing,
                             selectedPaths: session.selectedEntryPaths,
                             password: session.cachedPassword,
+                            isNestedTemporaryArchive: session.isNestedTemporaryArchive,
                             passwordProvider: { ctx in
                                 await session.passwordPrompt.requestPassword(context: ctx)
                             },
@@ -300,6 +302,16 @@ struct ArchiveBrowserView: View {
             }
         } message: {
             Text(session.extractVM.lastError ?? "")
+        }
+        .alert("解压提示", isPresented: Binding(
+            get: { session.extractVM.lastNotice != nil },
+            set: { if !$0 { session.extractVM.lastNotice = nil } }
+        )) {
+            Button("好", role: .cancel) {
+                session.extractVM.lastNotice = nil
+            }
+        } message: {
+            Text(session.extractVM.lastNotice ?? "")
         }
         .onDisappear {
             session.cancelActiveWork()

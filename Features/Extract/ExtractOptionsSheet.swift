@@ -9,6 +9,7 @@ struct ExtractOptionsSheet: View {
     var currentEncoding: FilenameEncoding = .auto
     var resolvedEncoding: FilenameEncoding = .utf8
     var sampleEntryNames: [String] = []
+    var isNestedTemporaryArchive: Bool = false
     var onSelectEncoding: ((FilenameEncoding) -> Void)? = nil
     let onConfirm: () -> Void
 
@@ -111,7 +112,26 @@ struct ExtractOptionsSheet: View {
                 .pickerStyle(.radioGroup)
             }
 
-            Toggle("解压完成后在 Finder 中显示目标目录", isOn: $viewModel.revealInFinderWhenDone)
+            Toggle("解压完成后在 Finder 中显示产出项", isOn: $viewModel.revealInFinderWhenDone)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("全部解压成功后将原压缩包移到废纸篓", isOn: Binding(
+                    get: {
+                        (viewModel.extractSelectedOnly || isNestedTemporaryArchive) ? false : viewModel.moveArchiveToTrashAfterExtract
+                    },
+                    set: { viewModel.moveArchiveToTrashAfterExtract = $0 }
+                ))
+                .disabled(viewModel.extractSelectedOnly || isNestedTemporaryArchive)
+                if viewModel.extractSelectedOnly {
+                    Text("仅解压选中项时不可移入废纸篓。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if isNestedTemporaryArchive {
+                    Text("嵌套压缩包不可移入废纸篓。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             Divider()
 

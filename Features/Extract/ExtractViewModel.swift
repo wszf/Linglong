@@ -21,6 +21,7 @@ final class ExtractViewModel {
     var overwritePolicy: OverwritePolicy = .ask
     var rootFolderPolicy: RootFolderPolicy = .whenMultipleTopLevel
     var revealInFinderWhenDone = true
+    var moveArchiveToTrashAfterExtract = false
     var destinationFallbackNotice: String?
 
     private(set) var isExtracting = false
@@ -30,6 +31,7 @@ final class ExtractViewModel {
 
     var lastResult: ExtractResult?
     var lastError: String?
+    var lastNotice: String?
 
     private var extractTask: Task<Void, Never>?
 
@@ -51,12 +53,16 @@ final class ExtractViewModel {
     ) {
         self.extractSelectedOnly = selectedOnly
         self.lastError = nil
+        self.lastNotice = nil
         self.lastResult = nil
         self.destinationFallbackNotice = nil
 
         if let settings {
             self.rootFolderPolicy = settings.defaultRootFolderPolicy
             self.revealInFinderWhenDone = settings.revealInFinderWhenDone
+            self.moveArchiveToTrashAfterExtract = selectedOnly ? false : settings.moveArchiveToTrashAfterExtract
+        } else if selectedOnly {
+            self.moveArchiveToTrashAfterExtract = false
         }
 
         if let archiveURL {
@@ -110,6 +116,7 @@ final class ExtractViewModel {
         listing: ArchiveListing,
         selectedPaths: Set<String>?,
         password: String?,
+        isNestedTemporaryArchive: Bool = false,
         passwordProvider: @escaping PasswordProvider,
         onPasswordUpdated: (@MainActor (String?) -> Void)? = nil
     ) {
@@ -117,22 +124,26 @@ final class ExtractViewModel {
         isPresentingOptions = false
         isExtracting = true
         lastError = nil
+        lastNotice = nil
         lastResult = nil
         applyConflictToAll = false
         progress = listing.usesCompressedTarPipeline
             ? .indeterminate(statusText: "正在流式解压…")
             : ArchiveJobProgress(fractionCompleted: 0, currentPath: nil, statusText: "正在准备…")
 
+        let isSelectedOnly = extractSelectedOnly
         let request = ExtractRequest(
             archiveURL: archiveURL,
             listing: listing,
-            selectedEntryPaths: extractSelectedOnly ? selectedPaths : nil,
+            selectedEntryPaths: isSelectedOnly ? selectedPaths : nil,
             destinationURL: destinationURL,
             overwritePolicy: overwritePolicy,
             rootFolderPolicy: rootFolderPolicy,
             password: password
         )
         let shouldReveal = revealInFinderWhenDone
+        let shouldTrash = moveArchiveToTrashAfterExtract && !isSelectedOnly && !isNestedTemporaryArchive
+        let volumesToTrash = listing.volumeURLs
 
         extractTask = Task { [weak self] in
             guard let self else { return }
@@ -158,6 +169,23 @@ final class ExtractViewModel {
                 if let usedPassword = outcome.lastSuccessfulPassword {
                     onPasswordUpdated?(usedPassword)
                 }
+
+                // D5: Safe post-extraction trash via FileManager.trashItem only (never removeItem)
+                if shouldTrash {
+                    let trashOutcome = ArchiveTrasher().trashIfEligible(
+                        requested: true,
+                        volumeURLs: volumesToTrash,
+                        result: outcome.result,
+                        isSelectedOnly: isSelectedOnly,
+                        isNestedTemporaryArchive: isNestedTemporaryArchive
+                    )
+                    if let warning = trashOutcome.nonFatalWarning {
+                        self.lastNotice = warning
+                    } else if let skipped = trashOutcome.skippedReason {
+                        self.lastNotice = skipped
+                    }
+                }
+
                 if shouldReveal {
                     let urlsToReveal = outcome.result.extractedRootURLs.isEmpty
                         ? [outcome.result.destinationURL]

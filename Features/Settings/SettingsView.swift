@@ -30,7 +30,8 @@ struct SettingsView: View {
                     }
                 }
                 Toggle("解压完成后在 Finder 中显示产出项", isOn: $settings.revealInFinderWhenDone)
-                Text("「仅当顶层不止一项时」会自动忽略 __MACOSX 与 .DS_Store，避免把单文件或已有根目录的压缩包再套一层文件夹。")
+                Toggle("全部解压成功后将原压缩包移到废纸篓", isOn: $settings.moveArchiveToTrashAfterExtract)
+                Text("「仅当顶层不止一项时」会自动忽略 __MACOSX 与 .DS_Store；仅全量无警告无跳过成功时才移入废纸篓（选中解压与嵌套压缩包始终禁用，且绝不永久删除）。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
