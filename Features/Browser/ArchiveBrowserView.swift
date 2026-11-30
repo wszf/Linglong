@@ -27,14 +27,22 @@ struct ArchiveBrowserView: View {
                     if listing.supportsFilenameEncodingSelection && listing.usedFallbackEncoding && !session.hasUserConfirmedEncoding {
                         encodingFallbackBanner(listing: listing)
                     }
-                    Divider()
+                    LinglongHairline(palette: palette)
                     HSplitView {
-                        DirectoryOutlineView(
-                            rootTitle: listing.archiveURL.lastPathComponent,
-                            rootNodes: session.displayedRootNodes,
-                            selectedDirectoryPath: $session.currentDirectoryPath
-                        )
-                        .frame(minWidth: 180, idealWidth: 220, maxWidth: 340)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("归档层级")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(palette.textSecondary)
+                                .padding(.horizontal, 14)
+                                .frame(height: 36, alignment: .leading)
+                            DirectoryOutlineView(
+                                rootTitle: listing.archiveURL.lastPathComponent,
+                                rootNodes: session.displayedRootNodes,
+                                selectedDirectoryPath: $session.currentDirectoryPath
+                            )
+                        }
+                        .background(palette.sidebarBackground)
+                        .frame(minWidth: 185, idealWidth: 214, maxWidth: 340)
 
                         EntryTableView(
                             entries: session.displayedEntries,
@@ -68,7 +76,7 @@ struct ArchiveBrowserView: View {
                         )
                         .frame(minWidth: 420)
                     }
-                    Divider()
+                    LinglongHairline(palette: palette)
                     statusBar(listing: listing)
                 }
             } else if session.isLoading {
@@ -76,28 +84,31 @@ struct ArchiveBrowserView: View {
                     ProgressView()
                         .controlSize(.large)
                     Text("正在读取压缩包…")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.textSecondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let errorMessage = session.errorMessage {
                 VStack(spacing: 14) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 40))
-                        .foregroundStyle(.orange)
+                    LinglongIconView(kind: .warning, size: 42, color: palette.warningText)
                     Text("无法打开压缩包")
-                        .font(.title3.bold())
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
                     Text(errorMessage)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.textSecondary)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 460)
                     HStack(spacing: 12) {
                         Button("重新加载") {
                             session.reload()
                         }
+                        .buttonStyle(LinglongButtonStyle(palette: palette, primary: true))
                         Button("打开其他压缩包…") {
                             openPanelAndLoad()
                         }
+                        .buttonStyle(LinglongButtonStyle(palette: palette))
                     }
+                    .padding(.top, 4)
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -156,6 +167,8 @@ struct ArchiveBrowserView: View {
                 } label: {
                     Label("解压全部", systemImage: "arrow.down.doc")
                 }
+                .buttonStyle(.borderedProminent)
+                .tint(palette.copper)
                 .disabled(!canExtract)
                 .help("将全部文件解压到指定目录")
 
@@ -444,10 +457,10 @@ struct ArchiveBrowserView: View {
 
     private func encodingFallbackBanner(listing: ArchiveListing) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+            LinglongIconView(kind: .warning, size: 15, color: palette.warningText)
             Text("文件名编码置信度较低，已按默认回退编码（\(listing.resolvedEncoding.shortName)）显示。若发现乱码可手动切换：")
-                .font(.caption)
+                .font(.system(size: 12))
+                .foregroundStyle(palette.textPrimary)
             Menu("选择编码") {
                 ForEach(FilenameEncoding.concreteEncodings) { enc in
                     Button(enc.displayName) {
@@ -456,66 +469,86 @@ struct ArchiveBrowserView: View {
                 }
             }
             .controlSize(.small)
+            .tint(palette.copper)
             Spacer()
             Button("保持当前") {
                 session.hasUserConfirmedEncoding = true
             }
             .buttonStyle(.borderless)
-            .font(.caption)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(palette.copper)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color.orange.opacity(0.10))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(palette.warningWash)
     }
 
     private func breadcrumbBar(listing: ArchiveListing) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Button {
                 session.navigateUp()
             } label: {
-                Image(systemName: "chevron.up")
+                ChevronShape()
+                    .stroke(
+                        session.currentDirectoryPath.isEmpty ? palette.textTertiary.opacity(0.45) : palette.textSecondary,
+                        style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round)
+                    )
+                    .rotationEffect(.degrees(180))
+                    .frame(width: 9, height: 5)
+                    .frame(width: 22, height: 22)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .disabled(session.currentDirectoryPath.isEmpty)
             .help("返回上级目录")
 
-            Divider()
+            LinglongHairline(palette: palette, vertical: true)
                 .frame(height: 14)
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     Button {
                         session.navigateTo(directoryPath: "")
                     } label: {
-                        Label(listing.archiveURL.lastPathComponent, systemImage: "archivebox")
-                            .font(.callout)
+                        HStack(spacing: 6) {
+                            LinglongIconView(kind: .forArchiveURL(listing.archiveURL), size: 16, color: palette.copper)
+                            Text(listing.archiveURL.lastPathComponent)
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(palette.textPrimary)
+                        }
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.plain)
 
                     ForEach(session.pathComponents, id: \.path) { item in
-                        Image(systemName: "chevron.right")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                        Button(item.title) {
+                        Text("›")
+                            .font(.system(size: 13))
+                            .foregroundStyle(palette.textTertiary)
+                        Button {
                             session.navigateTo(directoryPath: item.path)
+                        } label: {
+                            HStack(spacing: 5) {
+                                LinglongIconView(kind: .folder, size: 15, color: palette.copper)
+                                Text(item.title)
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(palette.textPrimary)
+                            }
                         }
-                        .buttonStyle(.borderless)
-                        .font(.callout)
+                        .buttonStyle(.plain)
                     }
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
             Text(listing.format.displayName)
-                .font(.caption.weight(.medium))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(palette.isDark ? palette.copperLight : palette.copperDeep)
                 .padding(.horizontal, 8)
-                .padding(.vertical, 2)
-                .background(.quaternary, in: Capsule())
+                .padding(.vertical, 2.5)
+                .background(palette.copperWash, in: Capsule())
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .padding(.horizontal, 14)
+        .frame(height: 34)
+        .background(palette.windowBackgroundSecondary.opacity(0.65))
     }
 
     private func statusBar(listing: ArchiveListing) -> some View {
@@ -527,17 +560,16 @@ struct ArchiveBrowserView: View {
         } ?? "—"
 
         return HStack(spacing: 12) {
-            Text("当前目录 \(session.displayedEntries.count) 项")
-            if !session.selectedEntryPaths.isEmpty {
-                Text("已选 \(session.selectedEntryPaths.count) 项")
-                    .foregroundStyle(.primary)
-            }
+            engineStatusBadge
+
             if session.isNestedTemporaryArchive {
                 Text("嵌套压缩包")
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 8)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(palette.isDark ? palette.copperLight : palette.copperDeep)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    .background(palette.copperWash, in: Capsule())
+                    .overlay(Capsule().strokeBorder(palette.copper.opacity(0.35), lineWidth: 0.6))
             }
             if session.isPreparingQuickLook {
                 HStack(spacing: 5) {
@@ -548,7 +580,8 @@ struct ArchiveBrowserView: View {
                         session.cancelQuickLookPreparation()
                     }
                     .buttonStyle(.borderless)
-                    .font(.caption)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(palette.copper)
                 }
             }
             if session.isOpeningNestedArchive {
@@ -564,47 +597,66 @@ struct ArchiveBrowserView: View {
                         .controlSize(.mini)
                     Text(session.dragOutStatusText ?? "正在拖出解压…")
                 }
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(palette.copper)
             }
-            Spacer()
-            Text("总大小：\(totalUncompressed)（压缩后：\(totalPacked)）")
-            if listing.isSolid {
-                Text("固实")
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(.quaternary, in: Capsule())
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                Text("当前目录 \(session.displayedEntries.count) 项")
+                if !session.selectedEntryPaths.isEmpty {
+                    Text("·")
+                        .foregroundStyle(palette.textTertiary)
+                    Text("已选 \(session.selectedEntryPaths.count) 项")
+                        .foregroundStyle(palette.textPrimary)
+                }
+                Text("·")
+                    .foregroundStyle(palette.textTertiary)
+                Text("总大小：\(totalUncompressed)（压缩后：\(totalPacked)）")
+                    .monospacedDigit()
+                if listing.isSolid {
+                    Text("固实")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(palette.isDark ? palette.copperLight : palette.copperDeep)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(palette.copperWash, in: Capsule())
+                }
             }
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .font(.system(size: 11.5))
+        .foregroundStyle(palette.textSecondary)
+        .padding(.horizontal, 16)
+        .frame(height: 34)
+        .background(palette.windowBackground)
     }
 
     private func encryptedHeaderPlaceholder(url: URL) -> some View {
         VStack(spacing: 14) {
-            Image(systemName: "lock.doc")
-                .font(.system(size: 46))
-                .foregroundStyle(.orange)
+            LinglongIconView(kind: .encrypted, size: 46, color: palette.copper)
             Text("需要密码才能浏览")
-                .font(.title2.bold())
+                .font(.system(size: 20, weight: .semibold))
+                .foregroundStyle(palette.textPrimary)
             Text("「\(url.lastPathComponent)」启用了文件名/文件头加密，请输入密码以解锁浏览与解压。")
-                .foregroundStyle(.secondary)
+                .font(.system(size: 13))
+                .foregroundStyle(palette.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 440)
             HStack(spacing: 12) {
                 Button("输入密码解锁…") {
                     session.unlockEncryptedArchive()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(LinglongButtonStyle(palette: palette, primary: true))
                 Button("打开其他压缩包…") {
                     openPanelAndLoad()
                 }
+                .buttonStyle(LinglongButtonStyle(palette: palette))
             }
+            .padding(.top, 4)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.windowBackground)
     }
 
     private var emptyStateView: some View {

@@ -201,16 +201,20 @@ struct EntryTableView: NSViewRepresentable {
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = LinglongNSColors.windowBackground
 
         let tableView = ArchiveEntryNSTableView()
-        tableView.usesAlternatingRowBackgroundColors = true
+        tableView.style = .plain
+        tableView.backgroundColor = LinglongNSColors.windowBackground
+        tableView.usesAlternatingRowBackgroundColors = false
         tableView.allowsMultipleSelection = true
         tableView.allowsEmptySelection = true
         tableView.allowsColumnReordering = true
         tableView.allowsColumnResizing = true
         tableView.columnAutoresizingStyle = .firstColumnOnlyAutoresizingStyle
-        tableView.rowHeight = 24
-        tableView.intercellSpacing = NSSize(width: 8, height: 2)
+        tableView.rowHeight = 34
+        tableView.intercellSpacing = NSSize(width: 8, height: 0)
         // Enable drag-out copy to Finder / external apps
         tableView.setDraggingSourceOperationMask(.copy, forLocal: false)
 
@@ -404,6 +408,16 @@ struct EntryTableView: NSViewRepresentable {
             }
         }
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let rowView = LinglongTableRowView()
+            rowView.horizontalInset = 8
+            rowView.verticalInset = 1.5
+            rowView.cornerRadius = 7
+            rowView.showsBottomHairline = true
+            rowView.hairlineInset = 10
+            return rowView
+        }
+
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard row >= 0, row < entries.count, let colID = tableColumn?.identifier else { return nil }
             let entry = entries[row]
@@ -466,18 +480,18 @@ struct EntryTableView: NSViewRepresentable {
                 let tf = NSTextField(labelWithString: "")
                 tf.translatesAutoresizingMaskIntoConstraints = false
                 tf.lineBreakMode = .byTruncatingTail
-                tf.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+                tf.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .regular)
                 cell.addSubview(tf)
                 cell.textField = tf
                 NSLayoutConstraint.activate([
-                    tf.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
-                    tf.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+                    tf.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 6),
+                    tf.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
                     tf.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 ])
             }
             cell.textField?.stringValue = text
             cell.textField?.alignment = alignment
-            cell.textField?.textColor = secondary ? .secondaryLabelColor : .labelColor
+            cell.textField?.textColor = secondary ? LinglongNSColors.textTertiary : LinglongNSColors.textPrimary
             return cell
         }
     }
@@ -485,8 +499,10 @@ struct EntryTableView: NSViewRepresentable {
 
 private final class NameCellView: NSTableCellView {
     private let iconImageView = NSImageView()
-    private let lockImageView = NSImageView()
     private let titleField = NSTextField(labelWithString: "")
+    private let badgeStack = NSStackView()
+    private let nestedBadge = LinglongBadgePill(title: "嵌套")
+    private let encryptedBadge = LinglongBadgePill(title: "已加密")
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -495,32 +511,36 @@ private final class NameCellView: NSTableCellView {
 
         titleField.translatesAutoresizingMaskIntoConstraints = false
         titleField.lineBreakMode = .byTruncatingMiddle
+        titleField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleField.setContentHuggingPriority(.defaultHigh, for: .horizontal)
 
-        lockImageView.translatesAutoresizingMaskIntoConstraints = false
-        lockImageView.image = NSImage(systemSymbolName: "lock.fill", accessibilityDescription: "已加密")
-        lockImageView.contentTintColor = .systemOrange
-        lockImageView.imageScaling = .scaleProportionallyDown
+        badgeStack.translatesAutoresizingMaskIntoConstraints = false
+        badgeStack.orientation = .horizontal
+        badgeStack.spacing = 6
+        badgeStack.alignment = .centerY
+        badgeStack.addArrangedSubview(nestedBadge)
+        badgeStack.addArrangedSubview(encryptedBadge)
+        badgeStack.setContentHuggingPriority(.required, for: .horizontal)
+        badgeStack.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         addSubview(iconImageView)
         addSubview(titleField)
-        addSubview(lockImageView)
+        addSubview(badgeStack)
         self.imageView = iconImageView
         self.textField = titleField
 
         NSLayoutConstraint.activate([
-            iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            iconImageView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
             iconImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconImageView.widthAnchor.constraint(equalToConstant: 16),
-            iconImageView.heightAnchor.constraint(equalToConstant: 16),
+            iconImageView.widthAnchor.constraint(equalToConstant: 20),
+            iconImageView.heightAnchor.constraint(equalToConstant: 20),
 
-            titleField.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: 6),
+            titleField.leadingAnchor.constraint(equalTo: iconImageView.trailingAnchor, constant: 9),
             titleField.centerYAnchor.constraint(equalTo: centerYAnchor),
-            titleField.trailingAnchor.constraint(lessThanOrEqualTo: lockImageView.leadingAnchor, constant: -6),
 
-            lockImageView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            lockImageView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            lockImageView.widthAnchor.constraint(equalToConstant: 12),
-            lockImageView.heightAnchor.constraint(equalToConstant: 12),
+            badgeStack.leadingAnchor.constraint(equalTo: titleField.trailingAnchor, constant: 8),
+            badgeStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            badgeStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
         ])
     }
 
@@ -534,36 +554,80 @@ private final class NameCellView: NSTableCellView {
             let attr = NSMutableAttributedString(
                 string: entry.name,
                 attributes: [
-                    .font: NSFont.systemFont(ofSize: NSFont.systemFontSize),
-                    .foregroundColor: NSColor.labelColor,
+                    .font: NSFont.systemFont(ofSize: 13),
+                    .foregroundColor: LinglongNSColors.textPrimary,
                 ]
             )
             attr.append(NSAttributedString(
                 string: "  (\(entry.parentPath))",
                 attributes: [
-                    .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-                    .foregroundColor: NSColor.secondaryLabelColor,
+                    .font: NSFont.systemFont(ofSize: 11),
+                    .foregroundColor: LinglongNSColors.textSecondary,
                 ]
             ))
             titleField.attributedStringValue = attr
         } else {
             titleField.stringValue = entry.name
-            titleField.textColor = .labelColor
-            titleField.font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+            titleField.textColor = LinglongNSColors.textPrimary
+            titleField.font = NSFont.systemFont(ofSize: 13)
         }
-        lockImageView.isHidden = !entry.encrypted
 
-        if entry.isDirectory {
-            iconImageView.image = NSWorkspace.shared.icon(for: .folder)
-        } else if entry.isSymbolicLink {
-            iconImageView.image = NSImage(systemSymbolName: "link", accessibilityDescription: "符号链接")
+        let isNested = !entry.isDirectory && NestedArchiveManager.isOpenableNestedArchive(entry: entry)
+        nestedBadge.isHidden = !isNested
+        encryptedBadge.isHidden = !entry.encrypted
+
+        if entry.isSymbolicLink {
+            let linkImage = NSImage(systemSymbolName: "link", accessibilityDescription: "符号链接")
+            linkImage?.isTemplate = true
+            iconImageView.image = linkImage
+            iconImageView.contentTintColor = LinglongNSColors.copper
         } else {
-            let ext = (entry.name as NSString).pathExtension
-            if !ext.isEmpty, let utType = UTType(filenameExtension: ext) {
-                iconImageView.image = NSWorkspace.shared.icon(for: utType)
-            } else {
-                iconImageView.image = NSWorkspace.shared.icon(for: .data)
-            }
+            let iconKind: LinglongIconKind = entry.encrypted && !entry.isDirectory && !isNested
+                ? .encrypted
+                : LinglongIconKind.forEntry(entry)
+            iconImageView.image = LinglongNSIconRenderer.templateImage(for: iconKind, size: 20)
+            iconImageView.contentTintColor = (entry.isDirectory || isNested)
+                ? LinglongNSColors.copper
+                : LinglongNSColors.textSecondary
         }
+    }
+}
+
+private final class LinglongBadgePill: NSView {
+    private let label = NSTextField(labelWithString: "")
+
+    init(title: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+
+        label.translatesAutoresizingMaskIntoConstraints = false
+        label.stringValue = title
+        label.font = .systemFont(ofSize: 10, weight: .medium)
+        label.textColor = LinglongNSColors.copperDeep
+        label.alignment = .center
+        addSubview(label)
+
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let path = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+        LinglongNSColors.copperWash.setFill()
+        path.fill()
+        LinglongNSColors.copperBorder.setStroke()
+        path.lineWidth = 0.65
+        path.stroke()
     }
 }

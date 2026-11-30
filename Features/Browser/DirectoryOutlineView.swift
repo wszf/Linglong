@@ -18,11 +18,16 @@ struct DirectoryOutlineView: NSViewRepresentable {
         scrollView.hasHorizontalScroller = false
         scrollView.autohidesScrollers = true
         scrollView.borderType = .noBorder
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = LinglongNSColors.sidebarBackground
 
         let outlineView = NSOutlineView()
         outlineView.headerView = nil
-        outlineView.style = .sourceList
-        outlineView.rowSizeStyle = .default
+        outlineView.style = .plain
+        outlineView.backgroundColor = LinglongNSColors.sidebarBackground
+        outlineView.rowHeight = 30
+        outlineView.intercellSpacing = NSSize(width: 4, height: 2)
+        outlineView.indentationPerLevel = 16
         outlineView.floatsGroupRows = false
         outlineView.allowsMultipleSelection = false
         outlineView.allowsEmptySelection = false
@@ -174,6 +179,15 @@ struct DirectoryOutlineView: NSViewRepresentable {
             return !folder.children.isEmpty
         }
 
+        func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? {
+            let rowView = LinglongTableRowView()
+            rowView.horizontalInset = 7
+            rowView.verticalInset = 1
+            rowView.cornerRadius = 7
+            rowView.showsBottomHairline = false
+            return rowView
+        }
+
         func outlineView(_ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any) -> NSView? {
             guard let folder = item as? FolderItem else { return nil }
             let identifier = NSUserInterfaceItemIdentifier("FolderCell")
@@ -198,19 +212,21 @@ struct DirectoryOutlineView: NSViewRepresentable {
                 cell.textField = textField
 
                 NSLayoutConstraint.activate([
-                    iconView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 2),
+                    iconView.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
                     iconView.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-                    iconView.widthAnchor.constraint(equalToConstant: 16),
-                    iconView.heightAnchor.constraint(equalToConstant: 16),
-                    textField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 6),
-                    textField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -4),
+                    iconView.widthAnchor.constraint(equalToConstant: 18),
+                    iconView.heightAnchor.constraint(equalToConstant: 18),
+                    textField.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 7),
+                    textField.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -8),
                     textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
                 ])
             }
 
             cell.textField?.stringValue = folder.title
-            let symbolName = folder.isRoot ? "archivebox" : "folder"
-            cell.imageView?.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil)
+            cell.textField?.font = .systemFont(ofSize: 13, weight: folder.isRoot ? .medium : .regular)
+            cell.textField?.textColor = LinglongNSColors.textPrimary
+            cell.imageView?.image = LinglongNSIconRenderer.templateImage(for: .folder, size: 18)
+            cell.imageView?.contentTintColor = LinglongNSColors.copper
             return cell
         }
 
