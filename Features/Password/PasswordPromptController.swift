@@ -16,6 +16,9 @@ final class PasswordPromptController {
 
     private(set) var currentRequest: Request?
     var passwordInput: String = ""
+    /// Default unchecked per PLAN_FEATURES.md §3 D9.
+    var rememberInKeychain: Bool = false
+    private(set) var lastSubmittedRememberChoice: Bool = false
 
     var isPresenting: Bool {
         currentRequest != nil
@@ -43,6 +46,7 @@ final class PasswordPromptController {
         }
 
         passwordInput = ""
+        rememberInKeychain = false
         return await withCheckedContinuation { continuation in
             self.currentRequest = Request(
                 archiveName: archiveName,
@@ -57,8 +61,11 @@ final class PasswordPromptController {
     func submit() {
         guard let req = currentRequest else { return }
         let entered = passwordInput
-        // Clear input immediately; never write password to disk
+        let remember = rememberInKeychain
+        // Clear input immediately; never write password to logs or UserDefaults
         passwordInput = ""
+        rememberInKeychain = false
+        lastSubmittedRememberChoice = remember
         currentRequest = nil
         req.continuation.resume(returning: entered)
     }
@@ -66,7 +73,16 @@ final class PasswordPromptController {
     func cancel() {
         guard let req = currentRequest else { return }
         passwordInput = ""
+        rememberInKeychain = false
+        lastSubmittedRememberChoice = false
         currentRequest = nil
         req.continuation.resume(returning: nil)
+    }
+
+    /// Consumes and resets whether the user opted to remember the last submitted password.
+    func consumeRememberChoice() -> Bool {
+        let choice = lastSubmittedRememberChoice
+        lastSubmittedRememberChoice = false
+        return choice
     }
 }

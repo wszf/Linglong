@@ -44,7 +44,10 @@ struct PasswordSheet: View {
                         }
                     }
 
-                Text("密码仅在当前窗口会话中保存在内存，关闭窗口即清除，不会写入磁盘或钥匙串。")
+                Toggle("记住此压缩包的密码（存入钥匙串）", isOn: $controller.rememberInKeychain)
+                    .font(.callout)
+
+                Text("默认仅在当前窗口会话中缓存在内存；勾选后仅在验证成功时加密保存至钥匙串，若钥匙串不可用将静默回退。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 

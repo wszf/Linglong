@@ -59,7 +59,7 @@ struct MacArchiverApp: App {
         }
 
         Settings {
-            SettingsView(settings: appState.settings)
+            SettingsView(settings: appState.settings, passwordStore: appState.passwordStore)
         }
     }
 }

@@ -24,6 +24,7 @@ final class AppState {
     private(set) var engineStatus: EngineStatus
     private(set) var engine: SevenZipEngine?
     let settings = AppSettingsStore()
+    let passwordStore: any PasswordStore = LegacyKeychainPasswordStore()
 
     @ObservationIgnored private var sessions: [UUID: ArchiveSession] = [:]
     @ObservationIgnored private var sessionOrder: [UUID] = []
@@ -49,7 +50,7 @@ final class AppState {
         if let existing = sessions[id] {
             return existing
         }
-        let created = ArchiveSession(id: id, engine: engine, settings: settings)
+        let created = ArchiveSession(id: id, engine: engine, settings: settings, passwordStore: passwordStore)
         insertSession(created)
         return created
     }
@@ -135,7 +136,7 @@ final class AppState {
                         return
                     }
 
-                    let newSession = ArchiveSession(engine: engine, settings: self.settings)
+                    let newSession = ArchiveSession(engine: engine, settings: self.settings, passwordStore: self.passwordStore)
                     self.insertSession(newSession)
                     newSession.open(url: extracted.tempArchiveURL, nestedArchive: extracted)
                     NSApp.activate(ignoringOtherApps: true)
@@ -233,7 +234,8 @@ final class AppState {
             engine: engine,
             urls: urls,
             options: options,
-            revealWhenDone: settings.revealInFinderWhenDone
+            revealWhenDone: settings.revealInFinderWhenDone,
+            passwordStore: passwordStore
         )
 
         // Also dismiss any empty window created asynchronously right after cold service launch
@@ -291,7 +293,7 @@ final class AppState {
             bringToFront(sessionID: sessionID)
 
         case .openNewArchiveWindow(let archiveURL):
-            let newSession = ArchiveSession(engine: engine, settings: settings)
+            let newSession = ArchiveSession(engine: engine, settings: settings, passwordStore: passwordStore)
             insertSession(newSession)
             Self.logger.info("Routing \(archiveURL.lastPathComponent, privacy: .public) -> openNewArchiveWindow(\(newSession.id.uuidString, privacy: .public))")
             newSession.open(url: archiveURL)

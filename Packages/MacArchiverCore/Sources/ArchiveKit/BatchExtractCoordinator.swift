@@ -112,10 +112,16 @@ public struct BatchExtractSummary: Sendable, Equatable {
 public struct BatchExtractCoordinator: Sendable {
     public let engine: SevenZipEngine
     public let trasher: ArchiveTrasher
+    public let passwordStore: (any PasswordStore)?
 
-    public init(engine: SevenZipEngine, trasher: ArchiveTrasher = ArchiveTrasher()) {
+    public init(
+        engine: SevenZipEngine,
+        trasher: ArchiveTrasher = ArchiveTrasher(),
+        passwordStore: (any PasswordStore)? = nil
+    ) {
         self.engine = engine
         self.trasher = trasher
+        self.passwordStore = passwordStore
     }
 
     /// Resolves multi-volume sets and deduplicates by canonical entry volume URL so multi-selecting
@@ -138,6 +144,7 @@ public struct BatchExtractCoordinator: Sendable {
         urls: [URL],
         options: BatchExtractOptions,
         passwordProvider: @escaping PasswordProvider = { _ in nil },
+        shouldRememberLastPassword: (@Sendable () async -> Bool)? = nil,
         onProgress: (@Sendable (BatchExtractProgress) -> Void)? = nil
     ) async -> BatchExtractSummary {
         let queue = Self.deduplicateArchiveURLs(urls)
@@ -180,9 +187,12 @@ public struct BatchExtractCoordinator: Sendable {
             }
 
             do {
+                let fingerprint = passwordStore != nil ? ArchiveFingerprint.compute(for: entryURL) : nil
+                let storedPassword = fingerprint.flatMap { passwordStore?.retrievePassword(forFingerprint: $0) }
+
                 let (listing, usedListPassword) = try await engine.listWithPasswordRetry(
                     url: entryURL,
-                    initialPassword: nil,
+                    initialPassword: storedPassword,
                     filenameEncoding: .auto,
                     fallbackEncoding: options.fallbackEncoding,
                     passwordProvider: passwordProvider
@@ -195,7 +205,7 @@ public struct BatchExtractCoordinator: Sendable {
                     destinationURL: destinationDir,
                     overwritePolicy: options.overwritePolicy,
                     rootFolderPolicy: options.rootFolderPolicy,
-                    password: usedListPassword
+                    password: usedListPassword ?? storedPassword
                 )
 
                 let extractOutcome = try await engine.extractWithPasswordRetry(
@@ -211,6 +221,16 @@ public struct BatchExtractCoordinator: Sendable {
                     },
                     passwordProvider: passwordProvider
                 )
+
+                // Save/update password ONLY after extraction succeeded AND user opted to remember it (D9)
+                if let finalPassword = extractOutcome.lastSuccessfulPassword,
+                   !finalPassword.isEmpty,
+                   let fp = fingerprint,
+                   let passwordStore,
+                   let shouldRemember = shouldRememberLastPassword,
+                   await shouldRemember() {
+                    passwordStore.savePassword(finalPassword, forFingerprint: fp, archiveLabel: displayName)
+                }
 
                 var trashNotice: String?
                 if options.moveToTrashOnSuccess {

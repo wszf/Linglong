@@ -21,6 +21,7 @@ final class ArchiveSession: Identifiable {
     let id: UUID
     let engine: SevenZipEngine?
     let settings: AppSettingsStore
+    let passwordStore: any PasswordStore
     let extractVM = ExtractViewModel()
     let testVM = TestArchiveViewModel()
     let passwordPrompt = PasswordPromptController()
@@ -66,10 +67,16 @@ final class ArchiveSession: Identifiable {
     private var activeTask: Task<Void, Never>?
     private var ownedNestedArchive: ExtractedNestedArchive?
 
-    init(id: UUID = UUID(), engine: SevenZipEngine?, settings: AppSettingsStore = AppSettingsStore()) {
+    init(
+        id: UUID = UUID(),
+        engine: SevenZipEngine?,
+        settings: AppSettingsStore = AppSettingsStore(),
+        passwordStore: any PasswordStore = LegacyKeychainPasswordStore()
+    ) {
         self.id = id
         self.engine = engine
         self.settings = settings
+        self.passwordStore = passwordStore
         self.requestPasswordForDragOut = { [weak self] entryPath, wasWrong in
             guard let self, let url = self.archiveURL else { return nil }
             let message = wasWrong
@@ -214,7 +221,14 @@ final class ArchiveSession: Identifiable {
             return
         }
 
-        let initialPassword = password ?? cachedPassword
+        let storedPassword: String? = {
+            if let explicit = password ?? cachedPassword {
+                return explicit
+            }
+            guard let fp = ArchiveFingerprint.compute(for: standardized) else { return nil }
+            return passwordStore.retrievePassword(forFingerprint: fp)
+        }()
+        let initialPassword = storedPassword
         let desiredEncoding = selectedFilenameEncoding
         let fallbackEncoding = settings.defaultFallbackEncoding
         activeTask = Task { [weak self] in
@@ -235,6 +249,7 @@ final class ArchiveSession: Identifiable {
                 self.volumeURLs = result.volumeURLs
                 if let usedPassword {
                     self.cachedPassword = usedPassword
+                    self.persistPasswordIfRequested(usedPassword, for: standardized)
                 }
                 self.isLoading = false
                 self.errorMessage = nil
@@ -295,6 +310,29 @@ final class ArchiveSession: Identifiable {
             currentDirectoryPath = ""
         }
         selectedEntryPaths = selectedEntryPaths.filter { updated.entriesByPath[$0] != nil }
+    }
+
+    /// Looks up in-memory cached password or Keychain password for current archive (never blocks on Keychain failure).
+    func resolvedInitialPassword() -> String? {
+        if let cachedPassword, !cachedPassword.isEmpty {
+            return cachedPassword
+        }
+        guard let url = archiveURL, let fp = ArchiveFingerprint.compute(for: url) else {
+            return nil
+        }
+        return passwordStore.retrievePassword(forFingerprint: fp)
+    }
+
+    /// Persists a verified password into Keychain ONLY if the user checked "记住此压缩包的密码" on the prompt.
+    func persistPasswordIfRequested(_ password: String?, for url: URL? = nil) {
+        let shouldRemember = passwordPrompt.consumeRememberChoice()
+        guard shouldRemember,
+              let password, !password.isEmpty,
+              let targetURL = url ?? archiveURL,
+              let fp = ArchiveFingerprint.compute(for: targetURL) else {
+            return
+        }
+        passwordStore.savePassword(password, forFingerprint: fp, archiveLabel: targetURL.lastPathComponent)
     }
 
     func unlockEncryptedArchive() {

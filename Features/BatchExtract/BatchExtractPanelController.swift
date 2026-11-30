@@ -23,7 +23,8 @@ final class BatchExtractPanelViewModel {
         engine: SevenZipEngine,
         urls: [URL],
         options: BatchExtractOptions,
-        revealWhenDone: Bool
+        revealWhenDone: Bool,
+        passwordStore: (any PasswordStore)? = nil
     ) {
         activeTask?.cancel()
         isRunning = true
@@ -34,7 +35,7 @@ final class BatchExtractPanelViewModel {
         fractionCompleted = 0
         statusText = "正在准备批量解压…"
 
-        let coordinator = BatchExtractCoordinator(engine: engine)
+        let coordinator = BatchExtractCoordinator(engine: engine, passwordStore: passwordStore)
         activeTask = Task { [weak self] in
             guard let self else { return }
             let result = await coordinator.runBatch(
@@ -43,6 +44,11 @@ final class BatchExtractPanelViewModel {
                 passwordProvider: { [weak self] ctx in
                     guard let self else { return nil }
                     return await self.passwordPrompt.requestPassword(context: ctx)
+                },
+                shouldRememberLastPassword: { [weak self] in
+                    await MainActor.run {
+                        self?.passwordPrompt.consumeRememberChoice() ?? false
+                    }
                 },
                 onProgress: { [weak self] update in
                     Task { @MainActor [weak self] in
@@ -227,7 +233,8 @@ final class BatchExtractPanelController: NSWindowController, NSWindowDelegate {
         engine: SevenZipEngine,
         urls: [URL],
         options: BatchExtractOptions,
-        revealWhenDone: Bool
+        revealWhenDone: Bool,
+        passwordStore: (any PasswordStore)? = nil
     ) {
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
@@ -237,7 +244,8 @@ final class BatchExtractPanelController: NSWindowController, NSWindowDelegate {
             engine: engine,
             urls: urls,
             options: options,
-            revealWhenDone: revealWhenDone
+            revealWhenDone: revealWhenDone,
+            passwordStore: passwordStore
         )
     }
 

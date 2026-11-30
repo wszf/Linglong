@@ -179,12 +179,13 @@ struct ArchiveBrowserView: View {
                             engine: engine,
                             archiveURL: archiveURL,
                             listing: session.listing,
-                            cachedPassword: session.cachedPassword,
+                            cachedPassword: session.resolvedInitialPassword(),
                             passwordProvider: { ctx in
                                 await session.passwordPrompt.requestPassword(context: ctx)
                             },
                             onPasswordUpdated: { newPassword in
                                 session.cachedPassword = newPassword
+                                session.persistPasswordIfRequested(newPassword, for: archiveURL)
                             }
                         )
                     }
@@ -317,13 +318,14 @@ struct ArchiveBrowserView: View {
                             archiveURL: archiveURL,
                             listing: activeListing,
                             selectedPaths: session.selectedEntryPaths,
-                            password: session.cachedPassword,
+                            password: session.resolvedInitialPassword(),
                             isNestedTemporaryArchive: session.isNestedTemporaryArchive,
                             passwordProvider: { ctx in
                                 await session.passwordPrompt.requestPassword(context: ctx)
                             },
                             onPasswordUpdated: { newPassword in
                                 session.cachedPassword = newPassword
+                                session.persistPasswordIfRequested(newPassword, for: archiveURL)
                             }
                         )
                     }
