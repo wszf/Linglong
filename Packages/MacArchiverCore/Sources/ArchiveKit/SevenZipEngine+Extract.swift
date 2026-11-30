@@ -125,6 +125,14 @@ extension SevenZipEngine {
             conflictHandler: conflictHandler
         )
 
+        // 7. Propagate `com.apple.quarantine` from source archive (or any participating split volume)
+        // to every landed item & `.app` bundle using XATTR_NOFOLLOW (D10).
+        let quarantineSources = volumeSet.volumeURLs.isEmpty ? [entryURL] : volumeSet.volumeURLs
+        QuarantinePropagator.propagateIfPresent(
+            from: quarantineSources,
+            to: moveOutcome.landedTopLevelURLs
+        )
+
         progress?(ArchiveJobProgress(fractionCompleted: 1.0, currentPath: nil, statusText: "解压完成"))
         return ExtractResult(
             destinationURL: request.destinationURL,

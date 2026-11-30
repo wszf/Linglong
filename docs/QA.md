@@ -202,3 +202,13 @@ Scripts/test.sh
 - [ ] 勾选「记住此压缩包的密码」并输入正确密码（`secret123`），关闭窗口后重新打开（或将文件改名拷贝到另一目录后打开，或通过 Finder 服务批量解压）：自动读取已保存密码无需重复输入
 - [ ] 在「MacArchiver → 设置… → 密码管理」点击「清除已保存的压缩包密码」，重新打开同一加密包时恢复为需要手动输入密码
 - [ ] 确认日志输出与 `UserDefaults` 中不包含任何明文密码
+
+---
+
+## 18. 隔离属性与时间戳保留（D10）
+
+- [ ] 给测试压缩包打上隔离属性（`xattr -w com.apple.quarantine "0081;674a1234;Safari;" test.zip`）：
+  - 正常解压、Finder 服务批量解压、拖出文件到桌面、打开嵌套压缩包后运行 `xattr -l <产出文件>`，均可见继承的 `com.apple.quarantine` 属性
+  - 压缩包内的 `.app` 包及其内部可执行文件均继承 `com.apple.quarantine`
+- [ ] 对不含隔离属性的本地自建压缩包解压：`xattr -l` 不出现伪造的 `com.apple.quarantine`
+- [ ] 解压包含历史时间戳文件的 `.zip` / `.7z` / `.tar.gz`：产出文件修改时间（`mtime`）与打包前原始文件一致（允许 ZIP 2 秒 FAT 精度）

@@ -46,7 +46,12 @@ public struct MoveOutcome: Sendable, Equatable {
 /// Verifies extracted contents inside private staging via `lstat` + `readlink` (never following symlinks),
 /// then safely moves items into the destination directory according to `OverwritePolicy`.
 public struct StagingMover: Sendable {
-    public init() {}
+    /// Forces the cross-volume `copyItem` + metadata-restoration fallback path (primarily for deterministic D10 unit tests).
+    public let forceCopyFallback: Bool
+
+    public init(forceCopyFallback: Bool = false) {
+        self.forceCopyFallback = forceCopyFallback
+    }
 
     /// Recursively walks `stagingRoot` with `lstat` / `readlink`, guaranteeing no symlink escapes `stagingRoot`.
     public func verifyStagingTree(at stagingRoot: URL) throws {
@@ -432,7 +437,7 @@ public struct StagingMover: Sendable {
                     }
                 }
 
-                // Both are real directories -> merge recursively
+                // Both are real directories -> merge recursively (preserving source dir mtime after merging)
                 if srcIsDir && dstType == S_IFDIR {
                     if recordTopLevel {
                         topLevelLandedURLs.append(dstURL)
@@ -448,6 +453,7 @@ public struct StagingMover: Sendable {
                         topLevelLandedURLs: &topLevelLandedURLs,
                         recordTopLevel: false
                     )
+                    applyTimestampAndMode(from: srcStat, to: dstURL)
                     continue
                 }
 
@@ -502,22 +508,104 @@ public struct StagingMover: Sendable {
     }
 
     private func moveOrCopyItem(from srcURL: URL, to dstURL: URL) throws {
+        if forceCopyFallback {
+            try copyItemPreservingMetadata(from: srcURL, to: dstURL)
+            try? FileManager.default.removeItem(at: srcURL)
+            return
+        }
+
         let fm = FileManager.default
         do {
             try fm.moveItem(at: srcURL, to: dstURL)
         } catch let err as NSError where err.domain == NSPOSIXErrorDomain && err.code == Int(EXDEV) {
-            try fm.copyItem(at: srcURL, to: dstURL)
+            try copyItemPreservingMetadata(from: srcURL, to: dstURL)
             try? fm.removeItem(at: srcURL)
         } catch let err as NSError where err.domain == NSCocoaErrorDomain {
             // Cross-volume move on macOS may wrap EXDEV in CocoaError
             if let underlying = err.userInfo[NSUnderlyingErrorKey] as? NSError,
                underlying.domain == NSPOSIXErrorDomain && underlying.code == Int(EXDEV) {
-                try fm.copyItem(at: srcURL, to: dstURL)
+                try copyItemPreservingMetadata(from: srcURL, to: dstURL)
                 try? fm.removeItem(at: srcURL)
             } else {
                 throw ArchiveError.ioError("移动文件「\(srcURL.lastPathComponent)」失败：\(err.localizedDescription)")
             }
         }
+    }
+
+    /// Cross-volume copy fallback that explicitly restores `mtime` and Unix permissions (and preserves quarantine xattr)
+    /// across regular files and directory subtrees without following symlinks (D10).
+    private func copyItemPreservingMetadata(from srcURL: URL, to dstURL: URL) throws {
+        let snapshot = captureMetadataTree(at: srcURL)
+        try FileManager.default.copyItem(at: srcURL, to: dstURL)
+        restoreMetadataTree(snapshot, onto: dstURL)
+    }
+
+    private struct MetadataNode {
+        let relativePath: String
+        let mtimeSpec: timespec
+        let posixMode: mode_t
+        let isDirectory: Bool
+    }
+
+    private func captureMetadataTree(at rootURL: URL) -> [MetadataNode] {
+        var result: [MetadataNode] = []
+
+        func walk(_ url: URL, rel: String) {
+            var st = stat()
+            guard Darwin.lstat(url.path, &st) == 0 else { return }
+            let fileType = st.st_mode & S_IFMT
+            guard fileType == S_IFREG || fileType == S_IFDIR else { return }
+
+            if fileType == S_IFDIR {
+                if let children = try? FileManager.default.contentsOfDirectory(atPath: url.path) {
+                    for child in children {
+                        let childRel = rel.isEmpty ? child : "\(rel)/\(child)"
+                        walk(url.appendingPathComponent(child), rel: childRel)
+                    }
+                }
+            }
+            // Post-order so directories have their mtimes restored AFTER their children are touched
+            result.append(MetadataNode(
+                relativePath: rel,
+                mtimeSpec: st.st_mtimespec,
+                posixMode: st.st_mode & 0o7777,
+                isDirectory: fileType == S_IFDIR
+            ))
+        }
+
+        walk(rootURL, rel: "")
+        return result
+    }
+
+    private func restoreMetadataTree(_ nodes: [MetadataNode], onto rootURL: URL) {
+        for node in nodes {
+            let targetURL = node.relativePath.isEmpty
+                ? rootURL
+                : rootURL.appendingPathComponent(node.relativePath)
+
+            var st = stat()
+            guard Darwin.lstat(targetURL.path, &st) == 0 else { continue }
+            let fileType = st.st_mode & S_IFMT
+            guard fileType == S_IFREG || fileType == S_IFDIR else { continue }
+
+            // Restore mtime without following symlinks
+            var times = [node.mtimeSpec, node.mtimeSpec]
+            _ = Darwin.utimensat(AT_FDCWD, targetURL.path, &times, AT_SYMLINK_NOFOLLOW)
+            // Restore POSIX permissions if non-zero (keep owner readable/writable on dirs during walk)
+            if node.posixMode != 0 {
+                _ = Darwin.chmod(targetURL.path, node.posixMode)
+            }
+        }
+    }
+
+    private func applyTimestampAndMode(from srcStat: stat, to dstURL: URL) {
+        var dstStat = stat()
+        guard Darwin.lstat(dstURL.path, &dstStat) == 0 else { return }
+        let fileType = dstStat.st_mode & S_IFMT
+        guard fileType == S_IFREG || fileType == S_IFDIR else { return }
+
+        var times = [srcStat.st_mtimespec, srcStat.st_mtimespec]
+        _ = Darwin.utimensat(AT_FDCWD, dstURL.path, &times, AT_SYMLINK_NOFOLLOW)
     }
 
     public func makeUniqueDestinationURL(for original: URL) -> URL {

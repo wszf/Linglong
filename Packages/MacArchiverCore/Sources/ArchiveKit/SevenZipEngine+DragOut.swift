@@ -73,10 +73,16 @@ extension SevenZipEngine {
         let stagedURL = resolver.stagedItemURL(in: stagingDir.url, for: entry)
         let fm = FileManager.default
 
+        let quarantineSources = listing.volumeURLs.isEmpty ? [archiveURL] : listing.volumeURLs
+        let quarantineData = QuarantinePropagator.readQuarantine(fromAnyOf: quarantineSources)
+
         if !fm.fileExists(atPath: stagedURL.path) {
             // Synthetic or empty directory that 7zz didn't materialize when empty
             if entry.isDirectory {
                 try fm.createDirectory(at: promisedURL, withIntermediateDirectories: true)
+                if let quarantineData {
+                    QuarantinePropagator.applyQuarantine(quarantineData, recursivelyAt: promisedURL)
+                }
                 return
             }
             throw ArchiveError.ioError("未能在暂存区找到拖出条目：\(entry.path)")
@@ -103,6 +109,11 @@ extension SevenZipEngine {
             } else {
                 throw ArchiveError.ioError("写入拖放目标失败：\(err.localizedDescription)")
             }
+        }
+
+        // D10: Propagate `com.apple.quarantine` to dragged-out file/directory using XATTR_NOFOLLOW
+        if let quarantineData {
+            QuarantinePropagator.applyQuarantine(quarantineData, recursivelyAt: promisedURL)
         }
     }
 }

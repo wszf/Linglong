@@ -182,6 +182,10 @@ public struct NestedArchiveManager: Sendable {
             throw ArchiveError.ioError("准备嵌套压缩包临时文件失败：\(error.localizedDescription)")
         }
 
+        // D10: Propagate `com.apple.quarantine` from outer archive to nested temporary archive (XATTR_NOFOLLOW)
+        let quarantineSources = listing.volumeURLs.isEmpty ? [outerArchiveURL] : listing.volumeURLs
+        QuarantinePropagator.propagateIfPresent(from: quarantineSources, to: [finalTempURL])
+
         // Preserve outermost user source directory (never point to a temp directory!)
         let resolvedOriginDir = (outerOriginDirectoryURL ?? outerArchiveURL.deletingLastPathComponent()).standardizedFileURL
         let key = NestedArchiveKey(outerArchiveURL: outerArchiveURL, entryPath: entry.path)
