@@ -30,6 +30,7 @@ final class ArchiveSession: Identifiable {
     private(set) var isNestedTemporaryArchive: Bool = false
     /// For nested temporary archives (D8), points to the outermost user source archive's directory (never the temp dir).
     private(set) var originDirectoryURL: URL?
+    private(set) var nestedKey: NestedArchiveKey?
     private(set) var listing: ArchiveListing?
     var cachedPassword: String?
     var selectedFilenameEncoding: FilenameEncoding = .auto
@@ -55,12 +56,15 @@ final class ArchiveSession: Identifiable {
     private(set) var isDragOutBusy: Bool = false
     private(set) var dragOutStatusText: String?
     private(set) var errorMessage: String?
+    var isOpeningNestedArchive: Bool = false
+    var nestedOpenError: String?
 
     /// Prompt hook for encrypted drag-out (C6).
     var requestPasswordForDragOut: ((_ entryPath: String?, _ wasWrongPassword: Bool) async -> String?)?
 
     private var activeDragOutCount = 0
     private var activeTask: Task<Void, Never>?
+    private var ownedNestedArchive: ExtractedNestedArchive?
 
     init(id: UUID = UUID(), engine: SevenZipEngine?, settings: AppSettingsStore = AppSettingsStore()) {
         self.id = id
@@ -154,10 +158,38 @@ final class ArchiveSession: Identifiable {
         return selectedEntryPaths.compactMap { listing.entriesByPath[$0] }
     }
 
-    func open(url: URL, password: String? = nil) {
+    var selectedSingleNestedArchiveEntry: ArchiveEntry? {
+        guard selectedEntryPaths.count == 1,
+              let path = selectedEntryPaths.first,
+              let entry = listing?.entriesByPath[path],
+              NestedArchiveManager.isOpenableNestedArchive(entry: entry) else {
+            return nil
+        }
+        return entry
+    }
+
+    func open(
+        url: URL,
+        password: String? = nil,
+        nestedArchive: ExtractedNestedArchive? = nil
+    ) {
         let volumeResolution = VolumeSetResolver.resolve(url: url)
         let standardized = volumeResolution.entryVolumeURL.standardizedFileURL
         activeTask?.cancel()
+
+        if let previous = ownedNestedArchive, previous !== nestedArchive {
+            previous.cleanup()
+        }
+        ownedNestedArchive = nestedArchive
+        if let nestedArchive {
+            isNestedTemporaryArchive = true
+            originDirectoryURL = nestedArchive.originDirectoryURL
+            nestedKey = nestedArchive.key
+        } else if archiveURL != standardized {
+            isNestedTemporaryArchive = false
+            originDirectoryURL = nil
+            nestedKey = nil
+        }
 
         if archiveURL != standardized {
             cachedPassword = nil
@@ -172,7 +204,9 @@ final class ArchiveSession: Identifiable {
         self.selectedEntryPaths = []
         self.currentDirectoryPath = ""
 
-        NSDocumentController.shared.noteNewRecentDocumentURL(standardized)
+        if NestedArchiveManager.shouldRecordRecentDocument(isNestedTemporaryArchive: isNestedTemporaryArchive) {
+            NSDocumentController.shared.noteNewRecentDocumentURL(standardized)
+        }
 
         guard let engine else {
             self.isLoading = false
@@ -270,7 +304,7 @@ final class ArchiveSession: Identifiable {
 
     func reload() {
         guard let archiveURL else { return }
-        open(url: archiveURL, password: cachedPassword)
+        open(url: archiveURL, password: cachedPassword, nestedArchive: ownedNestedArchive)
     }
 
     func clearSearch() {
@@ -326,5 +360,15 @@ final class ArchiveSession: Identifiable {
         testVM.cancel()
         passwordPrompt.cancel()
         cachedPassword = nil
+    }
+
+    /// Cleans up ONLY this session's own isolated temporary resources when THIS window closes (D8).
+    /// Never affects parent or child nested windows.
+    func cleanupOwnedResources() {
+        cancelActiveWork()
+        if let owned = ownedNestedArchive {
+            ownedNestedArchive = nil
+            owned.cleanup()
+        }
     }
 }

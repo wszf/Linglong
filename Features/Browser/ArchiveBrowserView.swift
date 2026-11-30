@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 import Domain
+import ArchiveKit
 
 struct ArchiveBrowserView: View {
     let appState: AppState
@@ -38,7 +39,17 @@ struct ArchiveBrowserView: View {
                             session: session,
                             showRelativePathHint: session.isSearching,
                             onActivateEntry: { entry in
-                                session.activate(entry: entry)
+                                if entry.isDirectory {
+                                    session.activate(entry: entry)
+                                } else if NestedArchiveManager.isOpenableNestedArchive(entry: entry) {
+                                    appState.openNestedArchive(
+                                        from: session,
+                                        entry: entry,
+                                        openWindow: { id in
+                                            openWindow(id: "archive", value: id)
+                                        }
+                                    )
+                                }
                             },
                             onNavigateUp: {
                                 session.navigateUp()
@@ -145,6 +156,22 @@ struct ArchiveBrowserView: View {
                 }
                 .disabled(!canExtract || session.selectedEntryPaths.isEmpty)
                 .help("仅解压选中的文件或目录")
+
+                if let nestedEntry = session.selectedSingleNestedArchiveEntry {
+                    Button {
+                        appState.openNestedArchive(
+                            from: session,
+                            entry: nestedEntry,
+                            openWindow: { id in
+                                openWindow(id: "archive", value: id)
+                            }
+                        )
+                    } label: {
+                        Label("打开嵌套压缩包", systemImage: "shippingbox")
+                    }
+                    .disabled(session.isOpeningNestedArchive)
+                    .help("在新窗口中浏览选中的嵌套压缩包")
+                }
 
                 Button {
                     if let engine = session.engine, let archiveURL = session.archiveURL {
@@ -362,6 +389,16 @@ struct ArchiveBrowserView: View {
         } message: {
             Text(session.extractVM.lastNotice ?? "")
         }
+        .alert("无法打开嵌套压缩包", isPresented: Binding(
+            get: { session.nestedOpenError != nil },
+            set: { if !$0 { session.nestedOpenError = nil } }
+        )) {
+            Button("好", role: .cancel) {
+                session.nestedOpenError = nil
+            }
+        } message: {
+            Text(session.nestedOpenError ?? "")
+        }
         .onDisappear {
             session.cancelActiveWork()
             appState.sessionWindowClosed(sessionID: session.id)
@@ -462,6 +499,20 @@ struct ArchiveBrowserView: View {
             if !session.selectedEntryPaths.isEmpty {
                 Text("已选 \(session.selectedEntryPaths.count) 项")
                     .foregroundStyle(.primary)
+            }
+            if session.isNestedTemporaryArchive {
+                Text("嵌套压缩包")
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+            }
+            if session.isOpeningNestedArchive {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("正在准备嵌套压缩包…")
+                }
             }
             if session.isDragOutBusy {
                 HStack(spacing: 5) {

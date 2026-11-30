@@ -67,10 +67,113 @@ final class AppState {
     }
 
     func sessionWindowClosed(sessionID: UUID) {
-        sessions[sessionID]?.cancelActiveWork()
+        sessions[sessionID]?.cleanupOwnedResources()
         sessions.removeValue(forKey: sessionID)
         sessionOrder.removeAll { $0 == sessionID }
         windowsBySession.removeValue(forKey: sessionID)
+    }
+
+    /// Opens a nested archive entry inside `outerSession` in a new window with its own isolated temp directory (D8).
+    /// Reuses an existing open nested window if the exact same `(outerArchive, entryPath)` is already open.
+    func openNestedArchive(
+        from outerSession: ArchiveSession,
+        entry: ArchiveEntry,
+        openWindow: ((UUID) -> Void)? = nil
+    ) {
+        guard let outerURL = outerSession.archiveURL,
+              let outerListing = outerSession.listing,
+              let engine else {
+            return
+        }
+
+        let key = NestedArchiveKey(outerArchiveURL: outerURL, entryPath: entry.path)
+
+        // Deduplicate: if this exact nested entry is already open in a live window, bring it to front!
+        if let existing = sessions.values.first(where: { $0.nestedKey == key }) {
+            bringToFront(sessionID: existing.id)
+            return
+        }
+
+        if NestedArchiveManager.isUnextractedSplitVolume(entry: entry) {
+            outerSession.nestedOpenError = "暂不支持直接打开压缩包内尚未解压的分卷文件「\(entry.name)」，请先解压整组分卷后再打开。"
+            return
+        }
+
+        guard !outerSession.isOpeningNestedArchive else { return }
+        outerSession.isOpeningNestedArchive = true
+        outerSession.nestedOpenError = nil
+
+        let manager = NestedArchiveManager()
+        let outerOriginDir = outerSession.originDirectoryURL
+        let initialPassword = outerSession.cachedPassword
+
+        Task { @MainActor [weak self, weak outerSession] in
+            guard let self, let outerSession else { return }
+            defer { outerSession.isOpeningNestedArchive = false }
+
+            var currentPassword = initialPassword
+            var attemptedWrong = false
+
+            while true {
+                do {
+                    let extracted = try await manager.extractNestedArchive(
+                        engine: engine,
+                        outerArchiveURL: outerURL,
+                        outerOriginDirectoryURL: outerOriginDir,
+                        listing: outerListing,
+                        entry: entry,
+                        password: currentPassword
+                    )
+                    if let currentPassword {
+                        outerSession.cachedPassword = currentPassword
+                    }
+
+                    // Re-check deduplication in case user double-clicked twice while extracting
+                    if let existing = self.sessions.values.first(where: { $0.nestedKey == key }) {
+                        extracted.cleanup()
+                        self.bringToFront(sessionID: existing.id)
+                        return
+                    }
+
+                    let newSession = ArchiveSession(engine: engine, settings: self.settings)
+                    self.insertSession(newSession)
+                    newSession.open(url: extracted.tempArchiveURL, nestedArchive: extracted)
+                    NSApp.activate(ignoringOtherApps: true)
+                    if let openWindow = openWindow ?? self.openWindowAction {
+                        openWindow(newSession.id)
+                    }
+                    return
+                } catch let error as ArchiveError {
+                    switch error {
+                    case .passwordRequired(let failedEntry), .wrongPassword(let failedEntry):
+                        let isWrong = (currentPassword != nil) || attemptedWrong
+                        let msg = isWrong
+                            ? "密码错误，请重新输入外层压缩包密码以打开嵌套压缩包。"
+                            : "外层条目受密码保护，请输入密码以打开嵌套压缩包。"
+                        if let entered = await outerSession.passwordPrompt.requestPassword(
+                            archiveName: outerURL.lastPathComponent,
+                            entryPath: failedEntry ?? entry.path,
+                            isRetry: isWrong,
+                            message: msg
+                        ) {
+                            currentPassword = entered
+                            attemptedWrong = true
+                            continue
+                        } else {
+                            return
+                        }
+                    case .cancelled:
+                        return
+                    default:
+                        outerSession.nestedOpenError = error.localizedDescription
+                        return
+                    }
+                } catch {
+                    outerSession.nestedOpenError = error.localizedDescription
+                    return
+                }
+            }
+        }
     }
 
     func handleExternalOpen(urls: [URL]) {

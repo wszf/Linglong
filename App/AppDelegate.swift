@@ -1,6 +1,7 @@
 import AppKit
 import Domain
 import EngineHost
+import ArchiveKit
 import OSLog
 
 @MainActor
@@ -58,5 +59,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         ProcessRegistry.shared.terminateAllAndWait()
+        NestedArchiveTempRegistry.shared.cleanupAll()
     }
 }
