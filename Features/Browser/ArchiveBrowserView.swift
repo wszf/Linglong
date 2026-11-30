@@ -22,7 +22,7 @@ struct ArchiveBrowserView: View {
     }
 
     private var effectiveReduceMotion: Bool {
-        systemReduceMotion
+        systemReduceMotion || session.settings.preferReducedMotion
     }
 
     var body: some View {

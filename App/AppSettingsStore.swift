@@ -12,6 +12,7 @@ final class AppSettingsStore {
         static let defaultRootFolderPolicy = "Linglong.settings.defaultRootFolderPolicy"
         static let revealInFinderWhenDone = "Linglong.settings.revealInFinderWhenDone"
         static let moveArchiveToTrashAfterExtract = "Linglong.settings.moveArchiveToTrashAfterExtract"
+        static let preferReducedMotion = "Linglong.settings.preferReducedMotion"
 
         static let legacyDefaultFallbackEncoding = "MacArchiver.settings.defaultFallbackEncoding"
         static let legacyDefaultDestinationPreference = "MacArchiver.settings.defaultDestinationPreference"
@@ -60,6 +61,13 @@ final class AppSettingsStore {
         }
     }
 
+    /// Pure visual preference: when false (default), automatically follows system Accessibility Reduce Motion.
+    var preferReducedMotion: Bool {
+        didSet {
+            defaults.set(preferReducedMotion, forKey: Keys.preferReducedMotion)
+        }
+    }
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         Self.migrateLegacyKeysIfNeeded(in: defaults)
@@ -92,6 +100,7 @@ final class AppSettingsStore {
         }
 
         self.moveArchiveToTrashAfterExtract = defaults.bool(forKey: Keys.moveArchiveToTrashAfterExtract)
+        self.preferReducedMotion = defaults.bool(forKey: Keys.preferReducedMotion)
     }
 
 
