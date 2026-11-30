@@ -172,8 +172,7 @@ struct ArchiveBrowserView: View {
                 } label: {
                     Label("解压全部", systemImage: "arrow.down.doc")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(palette.copper)
+                .modifier(ToolbarPrimaryActionEmphasisModifier(isProminent: canExtract, tint: palette.copper))
                 .disabled(!canExtract)
                 .help("将全部文件解压到指定目录")
 
@@ -187,6 +186,7 @@ struct ArchiveBrowserView: View {
                 } label: {
                     Label("解压选中", systemImage: "doc.on.doc")
                 }
+                .tint(nil)
                 .disabled(!canExtract || session.selectedEntryPaths.isEmpty)
                 .help("仅解压选中的文件或目录")
 
@@ -202,6 +202,7 @@ struct ArchiveBrowserView: View {
                     } label: {
                         Label("打开嵌套压缩包", systemImage: "shippingbox")
                     }
+                    .tint(nil)
                     .disabled(session.isOpeningNestedArchive)
                     .help("在新窗口中浏览选中的嵌套压缩包")
                 }
@@ -211,7 +212,8 @@ struct ArchiveBrowserView: View {
                 } label: {
                     Label("快速查看", systemImage: "eye")
                 }
-                .disabled(session.selectedSinglePreviewableEntry == nil || session.isPreparingQuickLook)
+                .tint(nil)
+                .disabled(session.listing == nil || session.selectedSinglePreviewableEntry == nil || session.isPreparingQuickLook || session.isLoading)
                 .help("快速查看选中的文件 (空格 / ⌘Y)")
 
                 Button {
@@ -233,6 +235,7 @@ struct ArchiveBrowserView: View {
                 } label: {
                     Label("测试", systemImage: "checkmark.shield")
                 }
+                .tint(nil)
                 .disabled(session.archiveURL == nil || session.engine == nil || session.isLoading || session.testVM.isTesting)
                 .help("测试压缩包完整性")
 
@@ -241,6 +244,7 @@ struct ArchiveBrowserView: View {
                 } label: {
                     Label("新建", systemImage: "plus.rectangle.on.folder")
                 }
+                .tint(nil)
                 .disabled(session.engine == nil)
                 .help("创建新的 ZIP 或 7z 压缩包")
 
@@ -249,6 +253,7 @@ struct ArchiveBrowserView: View {
                 } label: {
                     Label("刷新", systemImage: "arrow.clockwise")
                 }
+                .tint(nil)
                 .disabled(session.archiveURL == nil || session.isLoading)
                 .help("重新读取当前压缩包")
             }
@@ -271,6 +276,7 @@ struct ArchiveBrowserView: View {
                 } label: {
                     Text(session.encodingToolbarLabel)
                 }
+                .tint(nil)
                 .disabled(!(session.listing?.supportsFilenameEncodingSelection ?? false) || session.isLoading)
                 .help(session.encodingToolbarHelp)
             }
@@ -937,5 +943,23 @@ struct ArchiveBrowserView: View {
             }
         }
         return true
+    }
+}
+
+private struct ToolbarPrimaryActionEmphasisModifier: ViewModifier {
+    let isProminent: Bool
+    let tint: Color
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isProminent {
+            content
+                .buttonStyle(.borderedProminent)
+                .tint(tint)
+        } else {
+            content
+                .buttonStyle(.automatic)
+                .tint(nil)
+        }
     }
 }
