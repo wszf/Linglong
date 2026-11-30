@@ -11,7 +11,7 @@ enum ArchiveOpenPanel {
             .bz2,
             .archive,
         ]
-        for ext in ArchiveFormat.supportedExtensions {
+        for ext in ArchiveFormat.openPanelAndDropExtensions {
             if let t = UTType(filenameExtension: ext), !types.contains(t) {
                 types.append(t)
             }

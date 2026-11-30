@@ -97,3 +97,14 @@ Scripts/test.sh
 
 - [ ] 全部窗口关闭或退出应用后，运行 `pgrep -fl MacArchiver.*7zz` 无残留 `7zz` 子进程
 - [ ] 菜单「MacArchiver → 关于 MacArchiver」展示官方 7-Zip 的 LGPL-2.1-or-later + BSD-3-Clause + unRAR 许可声明及 `7zip-License.txt` 原文
+
+---
+
+## 9. 扩展只读格式（D1）
+
+刷新 LaunchServices 后检查：
+
+- [ ] Finder「打开方式」中可看到 MacArchiver（`Alternate`，未抢占系统默认）：`.cab`、`.iso`、`.dmg`、`.wim`、`.chm`、`.lzh`、`.arj`、`.cpio`、`.cpgz`、`.xar`、`.zst`、`.tar.zst`、`.Z`、`.tar.Z`、`.lzma`、`.deb`、`.rpm`、`.zipx`、`.jar`、`.apk`、`.cbz`、`.cbr`、`.001`、`.z01`、`.r00`
+- [ ] 确认 `.iso` / `.dmg` 双击默认仍由系统 DiskImageMounter 挂载；通过右键「打开方式 → MacArchiver」可只读浏览其内层文件列表
+- [ ] 确认 `.docx` / `.xlsx` / `.pdf` / `.epub` / `.pkg` / `.exe` / `.a` 未出现在 Finder「打开方式」自动注册列表；但通过应用内「文件 → 打开…」或拖入窗口可 best-effort 打开 `.epub` / `.pkg` / `.exe` / `.a`
+- [ ] 打开 `.cpgz`（`Tests/Fixtures/sample.cpgz`）正常列出外层 `.cpio` 条目而不报错

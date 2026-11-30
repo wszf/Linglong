@@ -68,7 +68,7 @@ public struct TechnicalListParser: Sendable {
         let format: ArchiveFormat = overrideFormat ?? ArchiveFormat.fromSevenZipType(headerType, fallbackURL: archiveURL)
         let isSolid = (headerFields["Solid"] == "+")
 
-        let isSingleStream = (format == .gz || format == .bz2 || format == .xz)
+        let isSingleStream = format.isSingleStream
         var entries: [ArchiveEntry] = []
         entries.reserveCapacity(blocks.count)
 
@@ -188,7 +188,10 @@ public struct TechnicalListParser: Sendable {
     private func deriveSingleFileEntryName(from archiveURL: URL) -> String {
         let name = archiveURL.lastPathComponent
         let lower = name.lowercased()
-        for ext in [".gz", ".gzip", ".bz2", ".xz"] {
+        if lower.hasSuffix(".cpgz") && name.count > 5 {
+            return String(name.dropLast(5)) + ".cpio"
+        }
+        for ext in [".gz", ".gzip", ".bz2", ".xz", ".zst", ".lzma", ".z"] {
             if lower.hasSuffix(ext) && name.count > ext.count {
                 return String(name.dropLast(ext.count))
             }

@@ -1,9 +1,11 @@
 import Foundation
 import Testing
+@testable import Domain
 
 @Suite("Finder Info.plist & Entitlements Verification Tests")
 struct InfoPlistVerificationTests {
     static let expectedDocumentUTIs: Set<String> = [
+        // C8 base types
         "public.zip-archive",
         "com.pkware.zip-archive",
         "com.rarlab.rar-archive",
@@ -16,6 +18,35 @@ struct InfoPlistVerificationTests {
         "public.tar-bzip2-archive",
         "org.tukaani.xz-archive",
         "org.tukaani.tar-xz-archive",
+        // D1 extended read-only formats
+        "com.microsoft.cab",
+        "public.iso-image",
+        "com.apple.disk-image-udif",
+        "com.microsoft.wim-archive",
+        "com.microsoft.chm-archive",
+        "public.lha-archive",
+        "public.arj-archive",
+        "public.cpio-archive",
+        "com.apple.bom-compressed-cpio",
+        "com.apple.xar-archive",
+        "com.facebook.zst-archive",
+        "com.facebook.tar-zst-archive",
+        "public.z-archive",
+        "public.tar-z-archive",
+        "org.tukaani.lzma-archive",
+        "org.debian.deb-archive",
+        "com.redhat.rpm-archive",
+        "com.winzip.zipx-archive",
+        "com.sun.java-archive",
+        "com.sun.web-application-archive",
+        "com.sun.enterprise-application-archive",
+        "com.android.package-archive",
+        "com.apple.itunes.ipa",
+        "public.cbz-archive",
+        "public.cbr-archive",
+        "org.7-zip.split-archive",
+        "public.zip-archive.first-part",
+        "com.rarlab.rar-split-archive",
     ]
 
     static let expectedImportedUTIs: Set<String> = [
@@ -24,6 +55,55 @@ struct InfoPlistVerificationTests {
         "org.tukaani.xz-archive",
         "org.tukaani.tar-xz-archive",
         "public.tar-bzip2-archive",
+        "com.microsoft.wim-archive",
+        "com.microsoft.chm-archive",
+        "public.lha-archive",
+        "public.arj-archive",
+        "com.facebook.zst-archive",
+        "com.facebook.tar-zst-archive",
+        "public.tar-z-archive",
+        "org.tukaani.lzma-archive",
+        "org.debian.deb-archive",
+        "com.redhat.rpm-archive",
+        "com.winzip.zipx-archive",
+        "com.sun.enterprise-application-archive",
+        "com.android.package-archive",
+        "public.cbz-archive",
+        "public.cbr-archive",
+        "org.7-zip.split-archive",
+        "public.zip-archive.first-part",
+        "com.rarlab.rar-split-archive",
+    ]
+
+    /// System UTIs that must NOT be re-declared in UTImportedTypeDeclarations.
+    static let forbiddenReimportedSystemUTIs: Set<String> = [
+        "public.iso-image",
+        "com.apple.disk-image-udif",
+        "com.microsoft.cab",
+        "public.cpio-archive",
+        "com.apple.bom-compressed-cpio",
+        "com.apple.xar-archive",
+        "public.z-archive",
+        "com.sun.java-archive",
+        "com.sun.web-application-archive",
+        "com.apple.itunes.ipa",
+    ]
+
+    /// Extensions that must NOT be registered in Info.plist (best-effort or non-archive formats).
+    static let forbiddenRegisteredExtensions: Set<String> = [
+        "a", "epub", "pkg", "exe",
+        "docx", "xlsx", "pptx", "pdf", "pages", "numbers", "swf",
+        "002", "003", "r01", "r02", "z02", "z03",
+    ]
+
+    static let forbiddenDocumentUTIs: Set<String> = [
+        "org.idpf.epub-container",
+        "com.apple.installer-package-archive",
+        "com.microsoft.windows-executable",
+        "com.adobe.pdf",
+        "org.openxmlformats.wordprocessingml.document",
+        "org.openxmlformats.spreadsheetml.sheet",
+        "org.openxmlformats.presentationml.presentation",
     ]
 
     private func loadPlist(at url: URL) throws -> [String: Any] {
@@ -60,20 +140,57 @@ struct InfoPlistVerificationTests {
             #expect(registeredUTIs.contains(requiredUTI), "Missing required document UTI: \(requiredUTI)")
         }
 
+        for forbiddenUTI in Self.forbiddenDocumentUTIs {
+            #expect(!registeredUTIs.contains(forbiddenUTI), "Forbidden document UTI registered: \(forbiddenUTI)")
+        }
+
         // Verify UTImportedTypeDeclarations for macOS 14 compatibility
         let importedTypes = try #require(plist["UTImportedTypeDeclarations"] as? [[String: Any]])
         var importedIDs: Set<String> = []
+        var importedExtensions: Set<String> = []
         for item in importedTypes {
             let id = try #require(item["UTTypeIdentifier"] as? String)
             importedIDs.insert(id)
             let conforms = Set((item["UTTypeConformsTo"] as? [String]) ?? [])
             #expect(conforms.contains("public.archive"), "\(id) must conform to public.archive")
             #expect(conforms.contains("public.data"), "\(id) must conform to public.data")
+            if let tags = item["UTTypeTagSpecification"] as? [String: Any],
+               let exts = tags["public.filename-extension"] as? [String] {
+                for ext in exts {
+                    importedExtensions.insert(ext.lowercased())
+                }
+            }
         }
 
         for requiredImported in Self.expectedImportedUTIs {
             #expect(importedIDs.contains(requiredImported), "Missing UTImportedTypeDeclaration: \(requiredImported)")
         }
+
+        for systemUTI in Self.forbiddenReimportedSystemUTIs {
+            #expect(!importedIDs.contains(systemUTI), "Must not re-import system UTI: \(systemUTI)")
+        }
+
+        for forbiddenExt in Self.forbiddenRegisteredExtensions {
+            #expect(!importedExtensions.contains(forbiddenExt), "Forbidden extension in UTImportedTypeDeclarations: \(forbiddenExt)")
+        }
+
+        // Split volume entry extensions must include only 001, z01, r00
+        #expect(importedExtensions.contains("001"))
+        #expect(importedExtensions.contains("z01"))
+        #expect(importedExtensions.contains("r00"))
+    }
+
+    @Test("Finder-registered extension list is cleanly separated from best-effort Open Panel extensions")
+    func verifyExtensionListSeparation() {
+        let finderSet = Set(ArchiveFormat.finderRegisteredExtensions.map { $0.lowercased() })
+        let openPanelSet = Set(ArchiveFormat.openPanelAndDropExtensions.map { $0.lowercased() })
+
+        for bestEffort in ["a", "epub", "pkg", "exe"] {
+            #expect(!finderSet.contains(bestEffort), "\(bestEffort) must NOT be in finderRegisteredExtensions")
+            #expect(openPanelSet.contains(bestEffort), "\(bestEffort) must be allowed in openPanelAndDropExtensions")
+            #expect(ArchiveFormat.canOpenInApp(url: URL(fileURLWithPath: "/tmp/file.\(bestEffort)")))
+        }
+        #expect(!ArchiveFormat.canOpenInApp(url: URL(fileURLWithPath: "/tmp/notes.txt")))
     }
 
     @Test("App/Info.plist declares all §8 UTIs, LSHandlerRank=Alternate, and macOS 14 imported types")

@@ -514,8 +514,7 @@ struct ArchiveBrowserView: View {
                 }
 
                 guard let url = resolvedURL, url.isFileURL else { return }
-                let detected = ArchiveFormat.detect(from: url)
-                if case .unknown = detected {
+                guard ArchiveFormat.canOpenInApp(url: url) else {
                     return
                 }
 

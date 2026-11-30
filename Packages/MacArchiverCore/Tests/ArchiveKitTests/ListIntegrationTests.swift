@@ -135,4 +135,54 @@ struct ListIntegrationTests {
         #expect(listing.entriesByPath["hello.txt"] != nil)
         #expect(listing.entriesByPath["docs/sub/notes.txt"] != nil)
     }
+
+    @Test("D1: Lists extended read-only formats (cab, cbz, zst, lzma, Z, tar.zst, tar.Z, cpgz)")
+    func listExtendedReadOnlyFormats() async throws {
+        let engine = try TestFixtures.makeEngine()
+
+        // CAB
+        let cabListing = try await engine.list(url: TestFixtures.fixture("sample.cab"))
+        #expect(cabListing.format == .cab)
+        #expect(cabListing.entriesByPath["hello.txt"] != nil)
+
+        // ZIP alias (.cbz)
+        let cbzListing = try await engine.list(url: TestFixtures.fixture("sample.cbz"))
+        #expect(cbzListing.format == .zip)
+        #expect(cbzListing.entriesByPath["hello.txt"] != nil)
+
+        // Single-stream formats without embedded Path must derive entry name cleanly
+        let zstListing = try await engine.list(url: TestFixtures.fixture("sample.txt.zst"))
+        #expect(zstListing.format == .zst)
+        #expect(zstListing.entries.count == 1)
+        #expect(zstListing.entries[0].path == "sample.txt")
+
+        let lzmaListing = try await engine.list(url: TestFixtures.fixture("sample.txt.lzma"))
+        #expect(lzmaListing.format == .lzma)
+        #expect(lzmaListing.entries.count == 1)
+        #expect(lzmaListing.entries[0].path == "sample.txt")
+
+        let unixZListing = try await engine.list(url: TestFixtures.fixture("sample.txt.Z"))
+        #expect(unixZListing.format == .z)
+        #expect(unixZListing.entries.count == 1)
+        #expect(unixZListing.entries[0].path == "sample.txt")
+
+        // Compressed TAR pipelines (.tar.zst and .tar.Z)
+        for (filename, expectedOuter) in [
+            ("sample.tar.zst", OuterCompressionFormat.zst),
+            ("sample.tar.Z", OuterCompressionFormat.z),
+        ] {
+            let listing = try await engine.list(url: TestFixtures.fixture(filename))
+            #expect(listing.format == .compressedTar(expectedOuter))
+            #expect(listing.usesCompressedTarPipeline == true)
+            #expect(listing.entriesByPath["hello.txt"] != nil, "Missing inner hello.txt for \(filename)")
+            #expect(listing.entriesByPath["docs/readme.md"] != nil, "Missing inner docs/readme.md for \(filename)")
+        }
+
+        // .cpgz lists outer .cpio natively in D1 (no -so|-si pipeline since 7zz Cpio does not support -si)
+        let cpgzListing = try await engine.list(url: TestFixtures.fixture("sample.cpgz"))
+        #expect(cpgzListing.format == .cpgz)
+        #expect(cpgzListing.usesCompressedTarPipeline == false)
+        #expect(cpgzListing.entries.count == 1)
+        #expect(cpgzListing.entries[0].path.lowercased().hasSuffix(".cpio"))
+    }
 }

@@ -125,6 +125,8 @@ extension SevenZipEngine {
         case .gz: return .gz
         case .bz2: return .bz2
         case .xz: return .xz
+        case .zst: return .zst
+        case .z: return .z
         default: return nil
         }
     }
