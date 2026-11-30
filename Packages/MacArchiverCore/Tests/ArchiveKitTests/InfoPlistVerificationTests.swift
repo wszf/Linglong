@@ -178,6 +178,30 @@ struct InfoPlistVerificationTests {
         #expect(importedExtensions.contains("001"))
         #expect(importedExtensions.contains("z01"))
         #expect(importedExtensions.contains("r00"))
+
+        // Verify D6 NSServices registration
+        let services = try #require(plist["NSServices"] as? [[String: Any]])
+        #expect(services.count == 3)
+        let expectedMessages: Set<String> = [
+            "extractToCurrentFolder",
+            "extractToDesktop",
+            "extractToChosenFolder",
+        ]
+        var seenMessages: Set<String> = []
+        for svc in services {
+            let msg = try #require(svc["NSMessage"] as? String)
+            seenMessages.insert(msg)
+            let menu = try #require(svc["NSMenuItem"] as? [String: String])
+            #expect(menu["default"]?.isEmpty == false)
+            let sendTypes = Set((svc["NSSendTypes"] as? [String]) ?? [])
+            #expect(sendTypes.contains("NSFilenamesPboardType"))
+            let sendFileTypes = Set((svc["NSSendFileTypes"] as? [String]) ?? [])
+            #expect(sendFileTypes == Self.expectedDocumentUTIs, "NSSendFileTypes for \(msg) must match D1 document UTIs")
+            #expect(!sendFileTypes.contains("public.plain-text"))
+            #expect(!sendFileTypes.contains("public.folder"))
+            #expect(!sendFileTypes.contains("public.item"))
+        }
+        #expect(seenMessages == expectedMessages)
     }
 
     @Test("Finder-registered extension list is cleanly separated from best-effort Open Panel extensions")

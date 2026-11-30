@@ -8,13 +8,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let logger = Logger(subsystem: "com.wszf.MacArchiver", category: "open")
 
     private let urlQueue = ExternalURLQueue()
+    let servicesProvider = FinderServicesProvider()
     private var onReopenWithoutVisibleWindows: (() -> Void)?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        NSApp.servicesProvider = servicesProvider
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if NSApp.servicesProvider == nil {
+            NSApp.servicesProvider = servicesProvider
+        }
+    }
 
     func configure(
         onOpenURLs: @escaping ([URL]) -> Void,
-        onReopenWithoutVisibleWindows: @escaping () -> Void
+        onReopenWithoutVisibleWindows: @escaping () -> Void,
+        onFinderService: ((FinderServicesProvider.ServiceKind, [URL]) -> Void)? = nil
     ) {
         self.onReopenWithoutVisibleWindows = onReopenWithoutVisibleWindows
+        if let onFinderService {
+            servicesProvider.installHandler(onFinderService)
+        }
         let pending = urlQueue.installHandler(onOpenURLs)
         if !pending.isEmpty {
             DispatchQueue.main.async {

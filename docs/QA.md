@@ -148,3 +148,29 @@ Scripts/test.sh
 - [ ] 全量无冲突解压勾选该项：成功后原压缩包进入废纸篓（可在废纸篓「放回原处」撤销）
 - [ ] 分卷压缩包勾选该项：仅参与解压的整组分卷进入废纸篓，同目录无关 `.bak` / `.rev` 保留不动
 - [ ] 点击「解压选中」时该开关在 UI 中置灰不可用；遇到文件冲突选择「跳过」时原压缩包保留并弹出提示说明原因
+
+---
+
+## 14. Finder 服务与批量解压（D6）
+
+注册与刷新 Finder 服务缓存（构建后务必执行，确保命中的是当前构建而非旧包）：
+
+```bash
+# 1. 注册当前构建到 LaunchServices
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \
+  build/DerivedData/Build/Products/Debug/MacArchiver.app
+
+# 2. 刷新系统 Services 菜单缓存
+/System/Library/CoreServices/pbs -update
+
+# 3. 核验 LaunchServices 命中的是本仓库构建路径
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -dump \
+  | grep -A 3 "com.wszf.MacArchiver"
+```
+
+验收项：
+- [ ] Finder 中选中 1 个或多个压缩包右键「服务」可见三项：「MacArchiver：解压到当前文件夹」「MacArchiver：解压到桌面」「MacArchiver：解压到…」
+- [ ] Finder 中选中普通 `.txt` / `.png` / 文件夹右键「服务」**不出现**上述三项
+- [ ] 冷启动直接通过 Finder 服务解压：仅出现浮动批量进度面板，不残留多余空白主窗口，且不误弹「关于」窗口
+- [ ] Finder 多选分卷组（如 `.7z.001` + `.7z.002`）右键解压：只解压一次，不重复建两份目录
+- [ ] 选择「解压到…」并在目录选择框点「取消」：直接中止整批且不弹出错误框

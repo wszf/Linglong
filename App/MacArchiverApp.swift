@@ -20,6 +20,9 @@ struct MacArchiverApp: App {
                 },
                 onReopenWithoutVisibleWindows: { [appState] in
                     appState.openNewEmptyWindow()
+                },
+                onFinderService: { [appState] kind, urls in
+                    appState.handleFinderService(kind: kind, urls: urls)
                 }
             )
         }()

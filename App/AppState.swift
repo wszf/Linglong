@@ -79,6 +79,77 @@ final class AppState {
         }
     }
 
+    /// Handles Finder Services batch extraction without routing through `application(_:open:)`.
+    /// When launched cold purely for a service, closes any auto-created blank browser window.
+    func handleFinderService(kind: FinderServicesProvider.ServiceKind, urls: [URL]) {
+        guard !urls.isEmpty else { return }
+
+        closeEmptyBrowserWindowsForServiceLaunch()
+
+        guard let engine else {
+            let alert = NSAlert()
+            alert.messageText = "无法执行批量解压"
+            alert.informativeText = "未找到可用的官方 7zz 引擎。"
+            alert.runModal()
+            return
+        }
+
+        let destinationMode: BatchExtractDestinationMode
+        switch kind {
+        case .extractToCurrentFolder:
+            destinationMode = .currentFolder
+        case .extractToDesktop:
+            let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Desktop", isDirectory: true)
+            destinationMode = .desktop(desktop)
+        case .extractToChosenFolder:
+            NSApp.activate(ignoringOtherApps: true)
+            let panel = NSOpenPanel()
+            panel.title = "选择批量解压目标文件夹"
+            panel.prompt = "解压到这里"
+            panel.canChooseFiles = false
+            panel.canChooseDirectories = true
+            panel.canCreateDirectories = true
+            panel.allowsMultipleSelection = false
+            guard panel.runModal() == .OK, let chosenDir = panel.url else {
+                // User cancelled choosing folder -> abort entire batch cleanly
+                return
+            }
+            destinationMode = .customDirectory(chosenDir)
+        }
+
+        let options = BatchExtractOptions(
+            destinationMode: destinationMode,
+            rootFolderPolicy: settings.defaultRootFolderPolicy,
+            overwritePolicy: .autoRename,
+            fallbackEncoding: settings.defaultFallbackEncoding,
+            moveToTrashOnSuccess: settings.moveArchiveToTrashAfterExtract
+        )
+
+        BatchExtractPanelController.shared.runBatch(
+            engine: engine,
+            urls: urls,
+            options: options,
+            revealWhenDone: settings.revealInFinderWhenDone
+        )
+
+        // Also dismiss any empty window created asynchronously right after cold service launch
+        DispatchQueue.main.async { [weak self] in
+            self?.closeEmptyBrowserWindowsForServiceLaunch()
+        }
+    }
+
+    /// Closes empty untouched browser windows when the app was cold-launched solely to run a Finder Service.
+    private func closeEmptyBrowserWindowsForServiceLaunch() {
+        let hasAnyOpenArchive = sessions.values.contains { $0.archiveURL != nil || $0.isLoading }
+        guard !hasAnyOpenArchive else { return }
+        for (id, weakWin) in windowsBySession {
+            if let session = sessions[id], session.archiveURL == nil && !session.isLoading {
+                weakWin.window?.close()
+            }
+        }
+    }
+
     func openArchive(
         url: URL,
         preferredSessionID: UUID? = nil,
