@@ -9,12 +9,20 @@ struct ArchiveBrowserView: View {
     @Bindable var session: ArchiveSession
     @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var isDropTargeted = false
     @State private var isShowingCreateSheet = false
     @State private var searchFocusRequestID = 0
+    @State private var isShowingExtractProgressSheet = false
+    @State private var extractCompletionResult: ExtractResult?
+    @State private var completionDismissTask: Task<Void, Never>?
 
     private var palette: LinglongPalette {
         LinglongPalette(colorScheme: colorScheme)
+    }
+
+    private var effectiveReduceMotion: Bool {
+        systemReduceMotion
     }
 
     var body: some View {
@@ -80,13 +88,10 @@ struct ArchiveBrowserView: View {
                     statusBar(listing: listing)
                 }
             } else if session.isLoading {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .controlSize(.large)
-                    Text("正在读取压缩包…")
-                        .foregroundStyle(palette.textSecondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                LinglongLoadingView(
+                    archiveName: session.archiveURL?.lastPathComponent,
+                    reduceMotion: effectiveReduceMotion
+                )
             } else if let errorMessage = session.errorMessage {
                 VStack(spacing: 14) {
                     LinglongIconView(kind: .warning, size: 42, color: palette.warningText)
@@ -350,18 +355,54 @@ struct ArchiveBrowserView: View {
                 )
             }
         }
-        .sheet(isPresented: Binding(
-            get: { session.extractVM.isExtracting },
-            set: { _ in }
-        )) {
+        .onChange(of: session.extractVM.isExtracting) { _, isExtracting in
+            if isExtracting {
+                completionDismissTask?.cancel()
+                completionDismissTask = nil
+                extractCompletionResult = nil
+                isShowingExtractProgressSheet = true
+            } else if let result = session.extractVM.lastResult, session.extractVM.lastError == nil {
+                extractCompletionResult = result
+                completionDismissTask?.cancel()
+                let delayNanoseconds: UInt64 = effectiveReduceMotion ? 650_000_000 : 950_000_000
+                completionDismissTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: delayNanoseconds)
+                    guard !Task.isCancelled else { return }
+                    isShowingExtractProgressSheet = false
+                    extractCompletionResult = nil
+                }
+            } else {
+                completionDismissTask?.cancel()
+                completionDismissTask = nil
+                extractCompletionResult = nil
+                isShowingExtractProgressSheet = false
+            }
+        }
+        .sheet(isPresented: $isShowingExtractProgressSheet) {
             ExtractProgressSheet(
                 viewModel: session.extractVM,
-                archiveName: session.archiveURL?.lastPathComponent ?? ""
+                archiveName: session.archiveURL?.lastPathComponent ?? "",
+                completedResult: extractCompletionResult,
+                reduceMotion: effectiveReduceMotion,
+                onRevealInFinder: extractCompletionResult.map { result in
+                    {
+                        let urls = result.extractedRootURLs.isEmpty
+                            ? [result.destinationURL]
+                            : result.extractedRootURLs
+                        NSWorkspace.shared.activateFileViewerSelecting(urls)
+                    }
+                },
+                onClose: {
+                    completionDismissTask?.cancel()
+                    completionDismissTask = nil
+                    extractCompletionResult = nil
+                    isShowingExtractProgressSheet = false
+                }
             )
-            .interactiveDismissDisabled(true)
+            .interactiveDismissDisabled(session.extractVM.isExtracting)
             // Allow password sheet to present cleanly over extraction progress when an encrypted entry needs a password!
             .sheet(isPresented: Binding(
-                get: { session.passwordPrompt.isPresenting },
+                get: { session.extractVM.isExtracting && session.passwordPrompt.isPresenting },
                 set: { if !$0 { session.passwordPrompt.cancel() } }
             )) {
                 PasswordSheet(controller: session.passwordPrompt)
@@ -384,7 +425,7 @@ struct ArchiveBrowserView: View {
             }
         }
         .sheet(isPresented: Binding(
-            get: { !session.extractVM.isExtracting && !session.testVM.isPresented && session.passwordPrompt.isPresenting },
+            get: { !isShowingExtractProgressSheet && !session.testVM.isPresented && session.passwordPrompt.isPresenting },
             set: { if !$0 { session.passwordPrompt.cancel() } }
         )) {
             PasswordSheet(controller: session.passwordPrompt)
@@ -430,6 +471,8 @@ struct ArchiveBrowserView: View {
             Text(session.quickLookError ?? "")
         }
         .onDisappear {
+            completionDismissTask?.cancel()
+            completionDismissTask = nil
             session.cancelActiveWork()
             appState.sessionWindowClosed(sessionID: session.id)
         }
