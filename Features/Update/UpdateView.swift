@@ -42,6 +42,7 @@ struct UpdateView: View {
         }
         .padding(22)
         .frame(width: 520, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
         .background(palette.windowBackground)
         .foregroundStyle(palette.textPrimary)
         .tint(palette.copper)

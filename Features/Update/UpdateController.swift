@@ -23,7 +23,9 @@ final class UpdateController {
         case failed(UpdateError, releasePageURL: URL?)
     }
 
-    private(set) var phase: Phase = .idle
+    private(set) var phase: Phase = .idle {
+        didSet { windowController?.refit() }
+    }
     let settings: AppSettingsStore
     let currentVersionString: String
     let currentVersion: SemanticVersion?
@@ -39,6 +41,7 @@ final class UpdateController {
     @ObservationIgnored private var cachedETag: String?
     @ObservationIgnored private var cachedRelease: GitHubRelease?
     @ObservationIgnored private var isPreviewMode = false
+    @ObservationIgnored private var isEndToEndAutoInstall = false
     @ObservationIgnored var isSuppressedForFinderService = false
 
     init(settings: AppSettingsStore) {
@@ -80,7 +83,23 @@ final class UpdateController {
         if let previewArg = Self.parsePreviewArgument() {
             isPreviewMode = true
             applyPreviewState(previewArg)
+            if UserDefaults.standard.string(forKey: "LinglongUpdateAppearance") == "dark" {
+                NSApp.appearance = NSAppearance(named: .darkAqua)
+            }
             presentUpdateWindow()
+            if let snapshotPath = UserDefaults.standard.string(forKey: "LinglongUpdateSnapshot") {
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(1.5))
+                    self?.windowController?.writeSnapshot(to: URL(fileURLWithPath: snapshotPath))
+                    NSApp.terminate(nil)
+                }
+            }
+            return
+        }
+        // Testing override: check immediately, then download, verify and install without clicks.
+        if ProcessInfo.processInfo.environment["LINGLONG_UPDATE_E2E_AUTO_INSTALL"] == "1" {
+            isEndToEndAutoInstall = true
+            checkForUpdates(userInitiated: true)
             return
         }
         #endif
@@ -201,6 +220,11 @@ final class UpdateController {
                     if self.shouldPresentCheckResult || !self.isSuppressedForFinderService {
                         self.presentUpdateWindow()
                     }
+                    #if DEBUG
+                    if self.isEndToEndAutoInstall {
+                        self.downloadAndInstall()
+                    }
+                    #endif
                 case .skipped:
                     self.phase = self.shouldPresentCheckResult ? .upToDate : .idle
                 case .upToDate:
@@ -297,6 +321,12 @@ final class UpdateController {
                 switch prepared.installLocationStatus {
                 case .writable:
                     self.phase = .readyToInstall(prepared)
+                    #if DEBUG
+                    if self.isEndToEndAutoInstall {
+                        try? await Task.sleep(for: .seconds(2))
+                        self.relaunchToInstall()
+                    }
+                    #endif
                 case .notWritable(let path):
                     self.phase = .manualInstallRequired(prepared, reason: path)
                 case .readOnlyLocation:
