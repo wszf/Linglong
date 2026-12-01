@@ -48,7 +48,7 @@ public enum ArchiveStemExtractor {
         "zipx", "jar", "war", "ear", "apk", "ipa", "cbz", "cbr", "epub", "pkg", "exe"
     ]
 
-    /// Derives `<压缩包主名>` per PLAN_FEATURES.md §3 D4:
+    /// Derives `<压缩包主名>`:
     /// 1) Strip volume suffixes (`.part01.rar`, `.7z.001`, `.zip.001`, `.001`, `.z01`, `.r00`)
     /// 2) Longest-match multi-segment extensions (`.tar.gz`, `.tar.bz2`, `.tar.xz`, `.tar.zst`, `.tar.Z`, etc.)
     /// 3) Known single archive extension.

@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Single external open entry point per PLAN.md §3.1 and PLAN_REVIEW_ROUND2.md §4.
+    /// Single external open entry point.
     /// Handles both cold-start and warm-start Finder/Dock open requests.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !urls.isEmpty else { return }

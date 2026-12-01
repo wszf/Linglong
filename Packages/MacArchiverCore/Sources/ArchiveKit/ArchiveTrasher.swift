@@ -44,7 +44,7 @@ public struct ArchiveTrasher: Sendable {
             return ArchiveTrashOutcome()
         }
 
-        // Hard prohibitions per PLAN_FEATURES.md §3 D5
+        // Hard prohibitions
         if isSelectedOnly {
             return ArchiveTrashOutcome(
                 skippedReason: "仅解压选中项时不会将原压缩包移入废纸篓，原文件已保留。"

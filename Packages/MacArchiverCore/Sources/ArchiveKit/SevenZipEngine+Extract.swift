@@ -56,7 +56,7 @@ extension SevenZipEngine {
             listing = fetched
         }
 
-        // 2. PathGuard Pass 1 (raw 7zz paths) BEFORE extracting anything to staging (PLAN.md §4.2 + D3)
+        // 2. PathGuard Pass 1 (raw 7zz paths) BEFORE extracting anything to staging
         let pathGuard = PathGuard()
         try pathGuard.validateRawPaths(entries: listing.entries, allowLinks: true)
 
@@ -240,7 +240,7 @@ extension SevenZipEngine {
         }
 
         // Standard `7zz x`
-        // CRITICAL (PLAN.md §2.4): `-scsUTF-8 -spd -i@<listfile>` MUST come BEFORE `-- <archive>`!
+        // CRITICAL: `-scsUTF-8 -spd -i@<listfile>` MUST come BEFORE `-- <archive>`!
         let pw = SevenZipPasswordDelivery.forReadCommand(password: password)
         var args = ["x", "-bsp1", "-bb1", "-sccUTF-8"]
         if let listfilePath {
@@ -281,7 +281,7 @@ extension SevenZipEngine {
         listfilePath: String?,
         progress: ArchiveProgressHandler?
     ) async throws -> [String] {
-        // Per PLAN_REVIEW_ROUND2 §4 item 3: compressed tar pipeline consumer reads from stdin without total byte count,
+        // Compressed tar pipeline consumer reads from stdin without total byte count,
         // so use indeterminate progress rather than leaving progress stuck at 0%.
         progress?(.indeterminate(statusText: "正在流式解压压缩 TAR…"))
 

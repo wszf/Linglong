@@ -88,7 +88,7 @@ struct ExtractIntegrationTests {
                 )
             )
 
-            // Per PLAN.md §4.2: selected extraction preserves archive relative hierarchy (`dest/docs/sub/notes.txt`)
+            // Selected extraction preserves archive relative hierarchy (`dest/docs/sub/notes.txt`)
             let expectedFile = dest.url.appendingPathComponent("docs/sub/notes.txt")
             #expect(FileManager.default.fileExists(atPath: expectedFile.path), "Missing selected file for \(fixtureName)")
             #expect(try String(contentsOf: expectedFile, encoding: .utf8) == "Deep file content with UTF-8 中文内容.\n")

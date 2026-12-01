@@ -16,7 +16,7 @@ final class PasswordPromptController {
 
     private(set) var currentRequest: Request?
     var passwordInput: String = ""
-    /// Default unchecked per PLAN_FEATURES.md §3 D9.
+    /// Default unchecked.
     var rememberInKeychain: Bool = false
     private(set) var lastSubmittedRememberChoice: Bool = false
 

@@ -31,7 +31,7 @@ public final class ProcessRegistry: @unchecked Sendable {
     }
 
     /// Terminate a specific PID using SIGTERM, then SIGKILL after a short grace period.
-    /// Per PLAN.md §2.4, sends signals directly to `pid` (never `kill(-pid)`).
+    /// Sends signals directly to `pid` (never `kill(-pid)`).
     public static func terminatePID(_ pid: pid_t, graceNanoseconds: UInt64 = 400_000_000) {
         guard pid > 0 else { return }
         _ = Darwin.kill(pid, SIGTERM)

@@ -1,7 +1,7 @@
 import Foundation
 import Domain
 
-/// Pre-extraction full static path & link security validator per PLAN.md §4.2.
+/// Pre-extraction full static path & link security validator.
 /// Must run BEFORE launching extraction; rejects zip-slip, absolute paths, drive letters,
 /// escaping symlinks/hardlinks, and two-stage symlink traversal (including APFS case-insensitive collisions).
 public struct PathGuard: Sendable {

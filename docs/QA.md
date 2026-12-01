@@ -1,6 +1,6 @@
 # 玲珑（Linglong）手动验收清单（QA）
 
-按 `PLAN.md` §6.3 与 §8 整理，适用于构建完成后在 macOS 上逐项人工核验。
+适用于构建完成后在 macOS 上逐项人工核验。
 
 ## 0. 准备与刷新 LaunchServices
 

@@ -36,7 +36,7 @@ extension SevenZipEngine {
         let detectedFormat = ArchiveFormat.detect(from: entryURL)
 
         // 1. If extension already indicates compressed tar (.tar.gz/.tgz/.tar.bz2/.tbz/.tbz2/.tar.xz/.txz/.tar.zst/.tzst/.tar.Z/.taz),
-        // go straight through the streaming tar pipeline per PLAN.md §4.1.
+        // go straight through the streaming tar pipeline.
         if detectedFormat.isCompressedTar {
             return try await listCompressedTar(url: entryURL, format: detectedFormat, volumeURLs: volumeSet.volumeURLs)
         }
@@ -96,7 +96,7 @@ extension SevenZipEngine {
 
         let parsed = listParser.parse(output: result.stdoutString, archiveURL: entryURL)
 
-        // 3. Relaxed compressed-tar detection (PLAN.md §4.1):
+        // 3. Relaxed compressed-tar detection:
         // Even if filename wasn't `.tar.gz` (e.g. renamed `.gz`/`.bz2`/`.xz`/`.zst`/`.Z`), if outer stream is supported
         // and contains a single `.tar` entry (or probes cleanly as tar), drill into the inner tar!
         if let outerCompression = outerCompressionFormat(for: parsed.format),

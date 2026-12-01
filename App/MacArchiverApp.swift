@@ -41,7 +41,7 @@ struct MacArchiverApp: App {
             UUID()
         }
         .defaultSize(width: 1000, height: 640)
-        // External URL opening goes exclusively through AppDelegate.application(_:open:) per PLAN.md §3.1.
+        // External URL opening goes exclusively through AppDelegate.application(_:open:).
         // The About window is presented via AboutWindowController (not a SwiftUI Window scene) so external
         // file-open events can never be misrouted to About or restore About on launch.
         .handlesExternalEvents(matching: [])

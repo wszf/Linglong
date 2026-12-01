@@ -5,7 +5,7 @@ public struct SevenZipErrorMapper: Sendable {
     public init() {}
 
     /// Map a 7zz exit code and combined stderr/stdout text into an `ArchiveError`.
-    /// Exit codes per PLAN.md §2.4:
+    /// Exit codes:
     /// 0 = success, 1 = non-fatal warning, 2 = fatal error, 7 = CLI error, 8 = OOM, 255 = cancelled.
     public func mapError(
         exitCode: Int32,

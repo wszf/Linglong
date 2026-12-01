@@ -118,7 +118,7 @@ struct InfoPlistVerificationTests {
     private func verifyInfoPlist(at url: URL) throws {
         let plist = try loadPlist(at: url)
 
-        // iOS-only key must NOT be present (PLAN.md §8)
+        // iOS-only key must NOT be present
         #expect(plist["LSSupportsOpeningDocumentsInPlace"] == nil)
 
         // Verify CFBundleDocumentTypes

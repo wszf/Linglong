@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import Domain
 import EngineHost
 
-/// Resolves promised file names, UTTypes, and staged paths for NSFilePromiseProvider drag-out (PLAN.md §4.3).
+/// Resolves promised file names, UTTypes, and staged paths for NSFilePromiseProvider drag-out.
 public struct DragOutPathResolver: Sendable {
     public init() {}
 

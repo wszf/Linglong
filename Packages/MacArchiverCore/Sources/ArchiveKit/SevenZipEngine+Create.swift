@@ -47,7 +47,7 @@ public struct CreateInputValidator: Sendable {
             }
         }
 
-        // Check for duplicate top-level entry names (especially across different parent directories, PLAN.md §4.4)
+        // Check for duplicate top-level entry names (especially across different parent directories)
         var seenByLowerName: [String: [URL]] = [:]
         for url in standardized {
             let name = url.lastPathComponent
@@ -126,7 +126,7 @@ extension SevenZipEngine {
         if request.options.password != nil {
             switch request.options.format {
             case .zip:
-                // PLAN.md §4.4: Always use AES-256 for encrypted ZIP, never legacy ZipCrypto.
+                // Always use AES-256 for encrypted ZIP, never legacy ZipCrypto.
                 args.append("-mem=AES256")
             case .sevenZ:
                 if request.options.encryptHeaders {
