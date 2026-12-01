@@ -13,6 +13,7 @@ enum LinglongIconKind: String, CaseIterable, Identifiable, Sendable {
     case newArchive
     case settings
     case search
+    case update
 
     // File types
     case folder
@@ -46,6 +47,7 @@ enum LinglongIconKind: String, CaseIterable, Identifiable, Sendable {
         case .newArchive: return "新建压缩包"
         case .settings: return "设置"
         case .search: return "搜索"
+        case .update: return "软件更新"
         case .folder: return "文件夹"
         case .zip: return "ZIP"
         case .sevenZ: return "7Z"
@@ -208,6 +210,15 @@ struct LinglongIconView: View {
                 gear.closeSubpath(); draw(gear); draw(circle(12, 12, 3.3))
             case .search:
                 draw(circle(10.1, 10.1, 7.3)); draw(line([(15.5, 15.5), (21.5, 21.5)]))
+            case .update:
+                var topArc = Path()
+                topArc.addArc(center: CGPoint(x: 12, y: 12), radius: 8.4, startAngle: .degrees(-150), endAngle: .degrees(-25), clockwise: false)
+                draw(topArc)
+                draw(line([(19.6, 4.4), (19.6, 8.4), (15.6, 8.1)]))
+                var bottomArc = Path()
+                bottomArc.addArc(center: CGPoint(x: 12, y: 12), radius: 8.4, startAngle: .degrees(30), endAngle: .degrees(155), clockwise: false)
+                draw(bottomArc)
+                draw(line([(4.4, 19.6), (4.4, 15.6), (8.4, 15.9)]))
             case .zip:
                 document()
                 draw(line([(10.7, 3.2), (10.7, 13)]), accent: true)

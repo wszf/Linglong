@@ -30,6 +30,10 @@ struct MacArchiverApp: App {
                     appState.handleFinderService(kind: kind, urls: urls)
                 }
             )
+            // Defer starting update checks/preview to next main runloop turn so NSApp is initialized.
+            DispatchQueue.main.async { [appState] in
+                appState.startAutomaticUpdateChecksIfNeeded()
+            }
         }()
 
         WindowGroup("玲珑", id: "archive", for: UUID.self) { $sessionID in
@@ -48,6 +52,9 @@ struct MacArchiverApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 AboutMenuButton()
+                Button("检查更新…") {
+                    appState.updateController.checkForUpdates(userInitiated: true)
+                }
             }
             CommandGroup(replacing: .newItem) {
                 FileMenuCommands(appState: appState)
@@ -66,7 +73,11 @@ struct MacArchiverApp: App {
         }
 
         Settings {
-            SettingsView(settings: appState.settings, passwordStore: appState.passwordStore)
+            SettingsView(
+                settings: appState.settings,
+                passwordStore: appState.passwordStore,
+                updateController: appState.updateController
+            )
         }
     }
 }

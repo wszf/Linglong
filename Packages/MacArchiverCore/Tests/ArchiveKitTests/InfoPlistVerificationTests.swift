@@ -267,6 +267,7 @@ struct InfoPlistVerificationTests {
         let source = try String(contentsOf: appSourceURL, encoding: .utf8)
         #expect(!source.contains("Window(\"关于 MacArchiver\""), "About must not be a SwiftUI Window scene that can capture external URL events")
         #expect(!source.contains("Window(\"关于玲珑\""), "About must not be a SwiftUI Window scene that can capture external URL events")
+        #expect(!source.contains("Window(\"软件更新\""), "Software Update must not be a SwiftUI Window scene that can capture external URL events")
         #expect(source.contains("关于玲珑"), "About menu/window title should use 玲珑")
         #expect(source.contains("@Environment(\\.openWindow)"), "MacArchiverApp must capture openWindow at App level for cold-start external opens")
         #expect(source.contains("appDelegate.configure("), "MacArchiverApp must configure AppDelegate before any window appears")

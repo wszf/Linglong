@@ -84,7 +84,12 @@ jobs:
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
             gh release edit "$TAG" --notes-file dist/RELEASE_NOTES.md
           else
+            PRERELEASE_FLAG=()
+            if [[ "$VERSION" == *-* ]]; then
+              PRERELEASE_FLAG=(--prerelease)
+            fi
             gh release create "$TAG" "${ASSETS[@]}" \
+              "${PRERELEASE_FLAG[@]}" \
               --title "玲珑 Linglong ${VERSION}" \
               --notes-file dist/RELEASE_NOTES.md \
               --generate-notes \

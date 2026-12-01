@@ -9,6 +9,7 @@ struct SettingsView: View {
         case encoding = "编码识别"
         case keychain = "钥匙串安全"
         case motion = "动态效果"
+        case updates = "软件更新"
 
         var id: String { rawValue }
 
@@ -18,12 +19,14 @@ struct SettingsView: View {
             case .encoding: return .document
             case .keychain: return .encrypted
             case .motion: return .inProgress
+            case .updates: return .update
             }
         }
     }
 
     @Bindable var settings: AppSettingsStore
     let passwordStore: any PasswordStore
+    let updateController: UpdateController
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -59,6 +62,8 @@ struct SettingsView: View {
                         )
                     case .motion:
                         motionGroup
+                    case .updates:
+                        updatesGroup
                     }
                 }
                 .padding(24)
@@ -258,6 +263,81 @@ struct SettingsView: View {
                 .frame(width: 148, height: 114)
                 .padding(.top, 4)
         }
+    }
+
+    private var updatesGroup: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            settingsSection(title: "软件更新") {
+                VStack(spacing: 0) {
+                    toggleRow("自动检查更新（每天一次）", value: $settings.automaticallyCheckForUpdates)
+
+                    LinglongHairline(palette: palette)
+
+                    HStack {
+                        Text("当前版本")
+                        Spacer()
+                        Text("玲珑 \(updateController.currentVersionString)")
+                            .monospacedDigit()
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                    .frame(height: 42)
+
+                    LinglongHairline(palette: palette)
+
+                    HStack {
+                        Text("上次检查时间")
+                        Spacer()
+                        Text(Self.formatLastCheck(settings.lastUpdateCheck))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.textSecondary)
+                    }
+                    .frame(height: 42)
+
+                    if let skipped = settings.skippedUpdateVersion, !skipped.isEmpty {
+                        LinglongHairline(palette: palette)
+
+                        HStack(spacing: 12) {
+                            Text("已跳过 \(skipped)")
+                                .foregroundStyle(palette.textSecondary)
+                            Spacer()
+                            Button("取消跳过") {
+                                updateController.clearSkippedVersion()
+                            }
+                            .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
+                        }
+                        .frame(height: 46)
+                    }
+
+                    LinglongHairline(palette: palette)
+
+                    HStack {
+                        Text("手动检查最新正式版")
+                        Spacer()
+                        Button("立即检查") {
+                            updateController.checkForUpdates(userInitiated: true)
+                        }
+                        .buttonStyle(LinglongButtonStyle(palette: palette, primary: true, compact: true))
+                        .disabled(updateController.isBusyChecking)
+                    }
+                    .frame(height: 48)
+                }
+                .padding(.horizontal, 16)
+            }
+
+            infoNote(
+                title: "更新来源与完整性校验",
+                body: "更新来自 GitHub Releases，下载后将校验 SHA-256 完整性与代码签名。"
+            )
+        }
+    }
+
+    private static func formatLastCheck(_ date: Date?) -> String {
+        guard let date else { return "尚未检查" }
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
     }
 
     private func settingsSection<Content: View>(

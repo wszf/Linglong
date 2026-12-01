@@ -25,6 +25,7 @@ final class AppState {
     private(set) var engine: SevenZipEngine?
     let settings = AppSettingsStore()
     let passwordStore: any PasswordStore = LegacyKeychainPasswordStore()
+    let updateController: UpdateController
 
     @ObservationIgnored private var sessions: [UUID: ArchiveSession] = [:]
     @ObservationIgnored private var sessionOrder: [UUID] = []
@@ -32,6 +33,7 @@ final class AppState {
     @ObservationIgnored var openWindowAction: ((UUID) -> Void)?
 
     init() {
+        self.updateController = UpdateController(settings: settings)
         do {
             let verifiedEngine = try SevenZipEngine()
             self.engine = verifiedEngine
@@ -40,6 +42,10 @@ final class AppState {
             self.engine = nil
             self.engineStatus = .unavailable(error.localizedDescription)
         }
+    }
+
+    func startAutomaticUpdateChecksIfNeeded() {
+        updateController.startAutomaticChecksIfEnabled()
     }
 
     func configureOpenWindow(_ action: @escaping (UUID) -> Void) {
@@ -188,6 +194,7 @@ final class AppState {
     func handleFinderService(kind: FinderServicesProvider.ServiceKind, urls: [URL]) {
         guard !urls.isEmpty else { return }
 
+        updateController.isSuppressedForFinderService = true
         closeEmptyBrowserWindowsForServiceLaunch()
 
         guard let engine else {

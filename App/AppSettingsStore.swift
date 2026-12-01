@@ -13,6 +13,9 @@ final class AppSettingsStore {
         static let revealInFinderWhenDone = "Linglong.settings.revealInFinderWhenDone"
         static let moveArchiveToTrashAfterExtract = "Linglong.settings.moveArchiveToTrashAfterExtract"
         static let preferReducedMotion = "Linglong.settings.preferReducedMotion"
+        static let automaticallyCheckForUpdates = "Linglong.settings.automaticallyCheckForUpdates"
+        static let skippedUpdateVersion = "Linglong.update.skippedVersion"
+        static let lastUpdateCheck = "Linglong.update.lastCheckDate"
 
         static let legacyDefaultFallbackEncoding = "MacArchiver.settings.defaultFallbackEncoding"
         static let legacyDefaultDestinationPreference = "MacArchiver.settings.defaultDestinationPreference"
@@ -68,6 +71,37 @@ final class AppSettingsStore {
         }
     }
 
+    var automaticallyCheckForUpdates: Bool {
+        didSet {
+            defaults.set(automaticallyCheckForUpdates, forKey: Keys.automaticallyCheckForUpdates)
+            if oldValue != automaticallyCheckForUpdates {
+                onAutomaticallyCheckForUpdatesChanged?(automaticallyCheckForUpdates)
+            }
+        }
+    }
+
+    var skippedUpdateVersion: String? {
+        didSet {
+            if let skippedUpdateVersion, !skippedUpdateVersion.isEmpty {
+                defaults.set(skippedUpdateVersion, forKey: Keys.skippedUpdateVersion)
+            } else {
+                defaults.removeObject(forKey: Keys.skippedUpdateVersion)
+            }
+        }
+    }
+
+    var lastUpdateCheck: Date? {
+        didSet {
+            if let lastUpdateCheck {
+                defaults.set(lastUpdateCheck, forKey: Keys.lastUpdateCheck)
+            } else {
+                defaults.removeObject(forKey: Keys.lastUpdateCheck)
+            }
+        }
+    }
+
+    @ObservationIgnored var onAutomaticallyCheckForUpdatesChanged: ((Bool) -> Void)?
+
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         Self.migrateLegacyKeysIfNeeded(in: defaults)
@@ -101,6 +135,14 @@ final class AppSettingsStore {
 
         self.moveArchiveToTrashAfterExtract = defaults.bool(forKey: Keys.moveArchiveToTrashAfterExtract)
         self.preferReducedMotion = defaults.bool(forKey: Keys.preferReducedMotion)
+
+        if defaults.object(forKey: Keys.automaticallyCheckForUpdates) != nil {
+            self.automaticallyCheckForUpdates = defaults.bool(forKey: Keys.automaticallyCheckForUpdates)
+        } else {
+            self.automaticallyCheckForUpdates = true
+        }
+        self.skippedUpdateVersion = defaults.string(forKey: Keys.skippedUpdateVersion)
+        self.lastUpdateCheck = defaults.object(forKey: Keys.lastUpdateCheck) as? Date
     }
 
 
