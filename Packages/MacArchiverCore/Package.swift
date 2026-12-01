@@ -10,6 +10,7 @@ let package = Package(
         .library(name: "Domain", targets: ["Domain"]),
         .library(name: "EngineHost", targets: ["EngineHost"]),
         .library(name: "ArchiveKit", targets: ["ArchiveKit"]),
+        .library(name: "UpdateKit", targets: ["UpdateKit"]),
     ],
     targets: [
         .target(
@@ -33,6 +34,13 @@ let package = Package(
                 .swiftLanguageMode(.v6)
             ]
         ),
+        .target(
+            name: "UpdateKit",
+            dependencies: [],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
         .testTarget(
             name: "DomainTests",
             dependencies: ["Domain"],
@@ -50,6 +58,13 @@ let package = Package(
         .testTarget(
             name: "ArchiveKitTests",
             dependencies: ["ArchiveKit", "EngineHost", "Domain"],
+            swiftSettings: [
+                .swiftLanguageMode(.v6)
+            ]
+        ),
+        .testTarget(
+            name: "UpdateKitTests",
+            dependencies: ["UpdateKit"],
             swiftSettings: [
                 .swiftLanguageMode(.v6)
             ]

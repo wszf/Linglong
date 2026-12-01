@@ -40,6 +40,8 @@ targets:
         product: EngineHost
       - package: MacArchiverCore
         product: ArchiveKit
+      - package: MacArchiverCore
+        product: UpdateKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wszf.Linglong
