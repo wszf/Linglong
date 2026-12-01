@@ -1,52 +1,127 @@
-# 玲珑（Linglong）
+<p align="center">
+  <img src="App/Assets.xcassets/AppIcon.appiconset/icon_256x256.png" width="128" alt="玲珑 Linglong icon">
+</p>
 
-仓库目录仍为 `MacArchiver`。应用的用户可见名称为「玲珑」，可执行文件与 Bundle ID 末段为 `Linglong`（`com.wszf.Linglong`）。
+<h1 align="center">玲珑 Linglong</h1>
 
-原生 SwiftUI + AppKit macOS 压缩包管理器（Apple Silicon `arm64`，macOS 14+），对标 WinRAR 式压缩包浏览、解压、创建、加密、完整性测试与 Finder 集成体验。
+<p align="center">
+  原生 SwiftUI macOS 压缩包管理器：浏览、解压、创建、测试，一个窗口搞定。<br>
+  A native macOS archive manager in the spirit of WinRAR, built with SwiftUI + AppKit.
+</p>
 
-## 后端引擎与许可声明
+<p align="center">
+  <a href="../../actions/workflows/ci.yml"><img src="../../actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="../../releases/latest"><img src="https://img.shields.io/badge/download-latest-a46b34" alt="Download"></a>
+  <img src="https://img.shields.io/badge/macOS-14%2B-lightgrey" alt="macOS 14+">
+  <img src="https://img.shields.io/badge/Apple%20Silicon-arm64-lightgrey" alt="arm64">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT"></a>
+</p>
 
-- 本应用捆绑 **7-Zip 官方 macOS 发行包** 中的 `7zz`（由 `Scripts/fetch-7zz.sh` 从官方发布通道拉取并校验 SHA256、`arm64` 架构以及 `Codecs:` 段中的 `Rar1`/`Rar2`/`Rar3`/`Rar5` 解码器）。
-- **禁止使用 Homebrew 的 `7zz`**：Homebrew `sevenzip` 以 `DISABLE_RAR_COMPRESS=1` 编译，缺少 RAR 解码器，无法解压压缩的 RAR / RAR5 文件。
-- 许可证：官方 `7zz` 遵循 **GNU LGPL-2.1-or-later + BSD-3-Clause + unRAR restriction**。应用以独立子进程方式调用 `Contents/Helpers/7zz`（用户可按 LGPL 条款替换），并在应用内「关于玲珑」窗口展示完整许可声明与官方 `License.txt`。遵守 unRAR 限制，本应用不提供创建 RAR 功能。
+| 浏览 | 深色模式 |
+|---|---|
+| ![浏览压缩包](docs/screenshots/browser-light.png) | ![深色模式](docs/screenshots/browser-dark.png) |
+| **解压完成** | **设置** |
+| ![解压完成](docs/screenshots/extract-done-light.png) | ![设置](docs/screenshots/settings-light.png) |
 
-## 安全与沙盒说明
+## 功能
 
-- v1 **关闭 App Sandbox**（开启 Hardened Runtime），以支持任意目录打开压缩包、解压到任意目标以及向 Finder 拖放承诺位置写入文件。详见 `App/MacArchiver.entitlements`。
+- **先浏览再解压**：用目录树和文件列表查看压缩包，支持按名称搜索（⌘F）和空格键 Quick Look 预览。
+- **格式多**：ZIP、RAR / RAR5、7z、TAR、GZ、BZ2、XZ、ZST、LZMA、Z、CAB、CBZ、CPGZ，以及 `.tar.gz` / `.tgz` / `.tar.bz2` / `.tar.xz` / `.tar.zst` / `.tar.Z` 等压缩 TAR（直接显示里面的文件）。
+- **解压**：可全部解压或只解压选中项，显示进度并可取消。「智能解压」会去掉多余的一层目录、处理同名冲突，解压完在 Finder 中定位产出项。可选在成功后把原包移到废纸篓。
+- **安全**：解压前检查路径穿越、绝对路径和符号链接 / 硬链接逃逸。下载文件的隔离属性（quarantine）会传给解压出的文件，并保留时间戳。
+- **分卷**：自动识别 `.7z.001`、`.z01 + .zip`、`.part1.rar` 等分卷，缺卷时提示。
+- **文件名编码**：自动检测旧 Windows ZIP 的 GBK / GB18030、Shift-JIS、Big5 文件名，也可以手动切换。
+- **密码**：支持加密 ZIP（AES）和加密头 7z。可选把密码记在钥匙串里。
+- **创建压缩包**：ZIP / 7z，可选压缩级别，可用 AES-256 加密（7z 可同时加密文件名）。
+- **完整性测试**：包括压缩 TAR 内层的校验。
+- **Finder 集成**：支持「打开方式」，把文件拖入窗口即可打开，也能拖出解压。右键「服务」可批量解压。可打开压缩包里嵌套的压缩包。
+- **引擎**：官方 7-Zip `7zz`，作为独立子进程运行，带完整 RAR5 解码器。
 
-## 构建、运行与测试
+## 安装
+
+1. 在 [Releases](../../releases/latest) 下载 `Linglong-<版本>-macOS-arm64.dmg`（或 `.zip`），把「玲珑」拖进「应用程序」。
+2. 发布包只做了 ad-hoc 签名，**没有经过 Apple 公证**。第一次打开时 macOS 可能提示“已损坏”或“无法验证开发者”。在终端执行一次：
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Linglong.app
+   ```
+
+   也可以在 Finder 里右键 → 打开，或者到「系统设置 → 隐私与安全性」里点「仍要打开」。
+3. 可以用 `SHA256SUMS.txt` 核对下载文件（`shasum -a 256 -c SHA256SUMS.txt`）。
+
+要设为某类压缩包的默认打开方式：在 Finder 中选中该类型文件 → 显示简介（⌘I）→ 打开方式 → 选择「玲珑」→ 全部更改…
+
+## 从源码构建
+
+需要 Apple Silicon Mac、macOS 14+、Xcode 26+（含 macOS 26 SDK），以及 [XcodeGen](https://github.com/yonaskolb/XcodeGen)。
 
 ```bash
-# 1. 拉取并校验官方 7zz（Scripts/build.sh 与 Scripts/test.sh 也会自动执行）
+brew install xcodegen
+
+# 从官方发布地址下载 7zz 并校验 SHA-256、arm64 架构和 RAR 解码器（build/test 脚本也会自动执行）
 Scripts/fetch-7zz.sh
 
-# 2. 构建 Linglong.app
+# 构建 Debug 版 Linglong.app
 Scripts/build.sh
+open build/DerivedData/Build/Products/Debug/Linglong.app
 
-# 3. 运行全部核心单测/集成测试并构建应用
+# 构建并运行全部单元测试和集成测试
 Scripts/test.sh
 
-# 4. 打开构建产物
-open build/DerivedData/Build/Products/Debug/Linglong.app
+# 构建 Release 版并打包成 zip / dmg（输出到 dist/）
+CONFIGURATION=Release Scripts/build.sh
+Scripts/package-release.sh 0.1.0
 ```
 
-## Finder 集成与设为默认打开方式
+> 请不要用 Homebrew 的 `7zz`：它编译时去掉了 RAR 解码器，解不开压缩过的 RAR / RAR5。
 
-应用在 `App/Info.plist` 中以 `CFBundleTypeRole = Viewer`、`LSHandlerRank = Alternate` 注册了 ZIP、RAR、7z、TAR、GZ、BZ2、XZ 及 `.tar.gz` / `.tgz` / `.tar.bz2` / `.tbz` / `.tbz2` / `.tar.xz` / `.txz`（并导入 macOS 14 兼容的 `UTImportedTypeDeclarations`）。
+工程结构：
 
-若构建后 Finder 尚未刷新，可执行：
-
-```bash
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \
-  build/DerivedData/Build/Products/Debug/Linglong.app
-```
-
-如需将某类压缩包设为默认由玲珑双击打开（覆盖系统「归档实用工具」），请在 Finder 中选中该类型文件 → **显示简介（⌘I）** → **打开方式** → 选择 **玲珑** → 点击 **全部更改…**。
+| 路径 | 内容 |
+|---|---|
+| `App/`、`Features/` | SwiftUI / AppKit 界面 |
+| `Packages/MacArchiverCore` | 核心库（`Domain`、`EngineHost`、`ArchiveKit`）及其测试 |
+| `Tests/Fixtures` | 测试用压缩包样本 |
+| `Scripts/` | 拉取 7zz、构建、测试、打包脚本 |
+| `.github/workflows` | CI（push / PR 时构建并测试）与 Release（推送 `v*` tag 时自动打包发布） |
 
 手动验收清单见 [docs/QA.md](docs/QA.md)。
 
-## 已知限制（v1）
+## 发布流程
 
-- 仅支持 Apple Silicon（`arm64`）、macOS 14.0 及以上系统。
-- 默认使用 UTF-8（`-sccUTF-8`）；老旧 Windows ZIP 中的 GBK / CP437 非 UTF-8 文件名在 v1 中可能出现乱码。
-- 不支持创建 RAR / RAR5、包内就地增删改、分卷创建、压缩包修复与自解压可执行文件。
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+推送 tag 后，GitHub Actions 会跑测试、构建 Release 版（arm64、ad-hoc 签名），打包 `.zip`、`.dmg` 和 `SHA256SUMS.txt`，然后创建 GitHub Release。整个流程只用到 `GITHUB_TOKEN`，不需要其他 secrets。
+
+## 已知限制
+
+- 只支持 Apple Silicon（arm64），需要 macOS 14 或更高版本。
+- 没有 Developer ID 签名和公证，首次打开需要按上面的步骤处理。
+- 关闭了 App Sandbox（开启了 Hardened Runtime），这样才能打开任意目录的文件、解压到任意位置、拖出到 Finder。
+- 不能创建 RAR（受 unRAR 许可限制），不能在压缩包内直接增删改文件，不能创建分卷，也不支持修复压缩包和自解压包。
+
+## 许可
+
+- 玲珑的源代码使用 [MIT](LICENSE) 许可。
+- 发布包里附带官方 7-Zip `7zz`（LGPL-2.1+、BSD，RAR 部分有 unRAR 限制）。它不在本仓库里，构建时才从官方发布地址下载并校验。详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+---
+
+## English
+
+**Linglong (玲珑)** is a native archive manager for Apple Silicon Macs running macOS 14+. It is written in SwiftUI + AppKit and uses the official 7-Zip `7zz` engine.
+
+- Opens an archive in a tree and list view, with search and Quick Look. Extracts everything or just the selection, with progress, cancel and smart extraction. Creates ZIP and 7z archives, with AES-256 if you want it, and tests archive integrity.
+- Reads ZIP, RAR/RAR5, 7z, TAR (plain or compressed: gz/bz2/xz/zst/Z), CAB, CBZ, CPGZ and more. Detects split volumes, and detects or lets you pick legacy ZIP filename encodings (GBK, Shift-JIS, Big5).
+- Checks paths before extracting to block path traversal and link escapes, passes on the quarantine flag, and keeps timestamps.
+- Can remember passwords in the Keychain if you allow it, and adds Finder “Open With” and Services entries.
+
+**Install:** download the `.dmg` from [Releases](../../releases/latest). The build is ad-hoc signed and **not notarized**, so on first launch you may need to run
+`xattr -dr com.apple.quarantine /Applications/Linglong.app`.
+
+**Build:** `brew install xcodegen && Scripts/test.sh`. This needs Xcode 26+. To make a release, push a `v*` tag and GitHub Actions builds the app and publishes the `.zip`, `.dmg` and SHA-256 checksums.
+
+**License:** MIT for this repository's code. The bundled 7-Zip `7zz` keeps its own license (LGPL-2.1+ / BSD / unRAR restriction). It is downloaded from the official release at build time. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

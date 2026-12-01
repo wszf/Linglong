@@ -1,10 +1,23 @@
+# macOS
 .DS_Store
-xcuserdata/
-DerivedData/
-build/
-*.xcuserstate
-.swiftpm/
+._*
+
+# Xcode / SwiftPM
 MacArchiver.xcodeproj/
+xcuserdata/
+*.xcuserstate
+DerivedData/
+.swiftpm/
+Packages/MacArchiverCore/.build/
+
+# Build outputs
+build/
+dist/
+
+# Downloaded at build time by Scripts/fetch-7zz.sh (official 7-Zip release)
 Helpers/7zz
 Helpers/License.txt
-Packages/MacArchiverCore/.build/
+
+# Scratch
+__pycache__/
+*.log

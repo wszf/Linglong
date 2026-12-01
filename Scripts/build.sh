@@ -22,7 +22,8 @@ if ! command -v xcodegen >/dev/null 2>&1; then
 fi
 xcodegen generate --spec "$ROOT_DIR/project.yml"
 
-# 3. Build macOS arm64 app
+# 3. Build macOS arm64 app (extra xcodebuild settings may be passed as arguments,
+#    e.g. Scripts/build.sh MARKETING_VERSION=1.2.3)
 xcodebuild \
     -project "$ROOT_DIR/MacArchiver.xcodeproj" \
     -scheme MacArchiver \
@@ -30,6 +31,7 @@ xcodebuild \
     -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath "$DERIVED_DATA" \
     CODE_SIGN_IDENTITY="$SIGN_ID" \
+    "$@" \
     build
 
 APP_PATH="$DERIVED_DATA/Build/Products/$CONFIG/Linglong.app"
