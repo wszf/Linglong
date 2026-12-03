@@ -235,6 +235,7 @@ public struct StagingMover: Sendable {
         from stagingRoot: URL,
         to destinationRoot: URL,
         overwritePolicy: OverwritePolicy,
+        collisionNaming: CollisionNaming = .parenthesized,
         conflictHandler: ConflictHandler?
     ) async throws -> Int {
         let outcome = try await moveVerifiedTreeWithOutcome(
@@ -244,6 +245,7 @@ public struct StagingMover: Sendable {
             rootFolderPolicy: .never,
             archiveStem: nil,
             isSelectedExtraction: false,
+            collisionNaming: collisionNaming,
             conflictHandler: conflictHandler
         )
         return outcome.movedItemCount
@@ -259,6 +261,7 @@ public struct StagingMover: Sendable {
         rootFolderPolicy: RootFolderPolicy,
         archiveStem: String?,
         isSelectedExtraction: Bool,
+        collisionNaming: CollisionNaming = .parenthesized,
         conflictHandler: ConflictHandler?
     ) async throws -> MoveOutcome {
         let fm = FileManager.default
@@ -306,7 +309,11 @@ public struct StagingMover: Sendable {
                 case .skip:
                     return MoveOutcome(movedItemCount: 0, skippedItemCount: 1, landedTopLevelURLs: [])
                 case .autoRename:
-                    actualTargetRoot = makeUniqueDestinationURL(for: proposedRoot)
+                    actualTargetRoot = makeUniqueDestinationURL(
+                        for: proposedRoot,
+                        isDirectory: true,
+                        style: collisionNaming
+                    )
                     try fm.createDirectory(at: actualTargetRoot, withIntermediateDirectories: true)
                 case .overwrite:
                     if existingType == S_IFDIR {
@@ -328,6 +335,9 @@ public struct StagingMover: Sendable {
                 destDir: actualTargetRoot,
                 relativePrefix: "",
                 stickyPolicy: &stickyPolicy,
+                collisionNaming: collisionNaming,
+                isSelectedExtraction: isSelectedExtraction,
+                skipTopLevelMetadata: false,
                 conflictHandler: conflictHandler,
                 movedCount: &movedCount,
                 skippedCount: &skippedCount,
@@ -340,12 +350,21 @@ public struct StagingMover: Sendable {
                 landedTopLevelURLs: [actualTargetRoot]
             )
         } else {
+            let ignoredMetadataNames: Set<String> = ["__MACOSX", ".DS_Store"]
+            let hasNonMetadataTopLevel = topLevelItems.contains { !ignoredMetadataNames.contains($0.name) }
+            let skipTopLevelMetadata = (rootFolderPolicy == .whenMultipleTopLevel)
+                && !isSelectedExtraction
+                && hasNonMetadataTopLevel
+
             var topLevelLanded: [URL] = []
             try await mergeDirectory(
                 sourceDir: stagingRoot,
                 destDir: destinationRoot,
                 relativePrefix: "",
                 stickyPolicy: &stickyPolicy,
+                collisionNaming: collisionNaming,
+                isSelectedExtraction: isSelectedExtraction,
+                skipTopLevelMetadata: skipTopLevelMetadata,
                 conflictHandler: conflictHandler,
                 movedCount: &movedCount,
                 skippedCount: &skippedCount,
@@ -401,6 +420,9 @@ public struct StagingMover: Sendable {
         destDir: URL,
         relativePrefix: String,
         stickyPolicy: inout OverwritePolicy,
+        collisionNaming: CollisionNaming,
+        isSelectedExtraction: Bool,
+        skipTopLevelMetadata: Bool,
         conflictHandler: ConflictHandler?,
         movedCount: inout Int,
         skippedCount: inout Int,
@@ -412,6 +434,10 @@ public struct StagingMover: Sendable {
 
         for name in names {
             try Task.checkCancellation()
+
+            if recordTopLevel && skipTopLevelMetadata && (name == "__MACOSX" || name == ".DS_Store") {
+                continue
+            }
 
             let srcURL = sourceDir.appendingPathComponent(name)
             let dstURL = destDir.appendingPathComponent(name)
@@ -437,8 +463,22 @@ public struct StagingMover: Sendable {
                     }
                 }
 
-                // Both are real directories -> merge recursively (preserving source dir mtime after merging)
+                // Both are real directories:
+                // Under full-archive autoRename at top level, rename the entire directory instead of
+                // merging into the user's pre-existing folder (preserving original contents, mtime, and xattrs).
                 if srcIsDir && dstType == S_IFDIR {
+                    if recordTopLevel && !isSelectedExtraction && stickyPolicy == .autoRename {
+                        let uniqueURL = makeUniqueDestinationURL(
+                            for: dstURL,
+                            isDirectory: true,
+                            style: collisionNaming
+                        )
+                        try moveOrCopyItem(from: srcURL, to: uniqueURL)
+                        movedCount += 1
+                        topLevelLandedURLs.append(uniqueURL)
+                        continue
+                    }
+
                     if recordTopLevel {
                         topLevelLandedURLs.append(dstURL)
                     }
@@ -447,6 +487,9 @@ public struct StagingMover: Sendable {
                         destDir: dstURL,
                         relativePrefix: relPath,
                         stickyPolicy: &stickyPolicy,
+                        collisionNaming: collisionNaming,
+                        isSelectedExtraction: isSelectedExtraction,
+                        skipTopLevelMetadata: false,
                         conflictHandler: conflictHandler,
                         movedCount: &movedCount,
                         skippedCount: &skippedCount,
@@ -479,7 +522,11 @@ public struct StagingMover: Sendable {
                         topLevelLandedURLs.append(dstURL)
                     }
                 case .autoRename:
-                    let uniqueURL = makeUniqueDestinationURL(for: dstURL)
+                    let uniqueURL = makeUniqueDestinationURL(
+                        for: dstURL,
+                        isDirectory: srcIsDir,
+                        style: collisionNaming
+                    )
                     try moveOrCopyItem(from: srcURL, to: uniqueURL)
                     movedCount += 1
                     if recordTopLevel {
@@ -608,20 +655,22 @@ public struct StagingMover: Sendable {
         _ = Darwin.utimensat(AT_FDCWD, dstURL.path, &times, AT_SYMLINK_NOFOLLOW)
     }
 
-    public func makeUniqueDestinationURL(for original: URL) -> URL {
+    public func makeUniqueDestinationURL(
+        for original: URL,
+        isDirectory: Bool = false,
+        style: CollisionNaming = .parenthesized
+    ) -> URL {
         let dir = original.deletingLastPathComponent()
         let filename = original.lastPathComponent
-        let ext = original.pathExtension
-        let stem: String
-        if !ext.isEmpty && filename.count > ext.count + 1 {
-            stem = String(filename.dropLast(ext.count + 1))
-        } else {
-            stem = filename
-        }
 
-        var index = 1
+        var index = style.startingIndex
         while true {
-            let candidateName = ext.isEmpty ? "\(stem) (\(index))" : "\(stem) (\(index)).\(ext)"
+            let candidateName = CollisionNamer.candidateName(
+                filename: filename,
+                index: index,
+                style: style,
+                isDirectory: isDirectory
+            )
             let candidate = dir.appendingPathComponent(candidateName)
             var st = stat()
             if Darwin.lstat(candidate.path, &st) != 0 {

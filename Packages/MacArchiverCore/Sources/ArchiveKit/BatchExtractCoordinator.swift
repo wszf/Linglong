@@ -12,6 +12,7 @@ public struct BatchExtractOptions: Sendable, Equatable {
     public let destinationMode: BatchExtractDestinationMode
     public let rootFolderPolicy: RootFolderPolicy
     public let overwritePolicy: OverwritePolicy
+    public let collisionNaming: CollisionNaming
     public let fallbackEncoding: FilenameEncoding
     public let moveToTrashOnSuccess: Bool
     public let fallbackDownloadsDirectory: URL
@@ -20,6 +21,7 @@ public struct BatchExtractOptions: Sendable, Equatable {
         destinationMode: BatchExtractDestinationMode,
         rootFolderPolicy: RootFolderPolicy = .whenMultipleTopLevel,
         overwritePolicy: OverwritePolicy = .autoRename,
+        collisionNaming: CollisionNaming = .parenthesized,
         fallbackEncoding: FilenameEncoding = .gb18030,
         moveToTrashOnSuccess: Bool = false,
         fallbackDownloadsDirectory: URL = ExtractDestinationResolver.defaultDownloadsDirectory()
@@ -27,6 +29,7 @@ public struct BatchExtractOptions: Sendable, Equatable {
         self.destinationMode = destinationMode
         self.rootFolderPolicy = rootFolderPolicy
         self.overwritePolicy = overwritePolicy
+        self.collisionNaming = collisionNaming
         self.fallbackEncoding = fallbackEncoding
         self.moveToTrashOnSuccess = moveToTrashOnSuccess
         self.fallbackDownloadsDirectory = fallbackDownloadsDirectory
@@ -56,27 +59,33 @@ public struct BatchExtractItemOutcome: Sendable, Equatable {
     public let archiveURL: URL
     public let destinationURL: URL?
     public let succeeded: Bool
+    public let wasCancelled: Bool
     public let errorMessage: String?
     public let usedFallbackEncoding: Bool
     public let extractedRootURLs: [URL]
     public let trashNotice: String?
+    public let didFallbackToDownloads: Bool
 
     public init(
         archiveURL: URL,
         destinationURL: URL?,
         succeeded: Bool,
+        wasCancelled: Bool = false,
         errorMessage: String? = nil,
         usedFallbackEncoding: Bool = false,
         extractedRootURLs: [URL] = [],
-        trashNotice: String? = nil
+        trashNotice: String? = nil,
+        didFallbackToDownloads: Bool = false
     ) {
         self.archiveURL = archiveURL
         self.destinationURL = destinationURL
         self.succeeded = succeeded
+        self.wasCancelled = wasCancelled
         self.errorMessage = errorMessage
         self.usedFallbackEncoding = usedFallbackEncoding
         self.extractedRootURLs = extractedRootURLs
         self.trashNotice = trashNotice
+        self.didFallbackToDownloads = didFallbackToDownloads
     }
 }
 
@@ -85,7 +94,7 @@ public struct BatchExtractSummary: Sendable, Equatable {
     public let wasCancelled: Bool
 
     public var succeededCount: Int { outcomes.filter(\.succeeded).count }
-    public var failedCount: Int { outcomes.filter { !$0.succeeded }.count }
+    public var failedCount: Int { outcomes.filter { !$0.succeeded && !$0.wasCancelled }.count }
     public var anyUsedFallbackEncoding: Bool { outcomes.contains(where: \.usedFallbackEncoding) }
     public var allExtractedRootURLs: [URL] { outcomes.flatMap(\.extractedRootURLs) }
     public var notices: [String] {
@@ -140,6 +149,141 @@ public struct BatchExtractCoordinator: Sendable {
         return unique
     }
 
+    /// Extracts a single deduplicated archive/volume set, returning an item outcome that distinguishes
+    /// cancellation (`wasCancelled`) from failure and exposes unwritable-source fallback metadata.
+    public func extractSingle(
+        volumeSet: VolumeSetResolution,
+        options: BatchExtractOptions,
+        passwordProvider: @escaping PasswordProvider = { _ in nil },
+        shouldRememberLastPassword: (@Sendable () async -> Bool)? = nil,
+        onDestinationResolved: (@Sendable (ResolvedExtractDestination) -> Void)? = nil,
+        onProgress: (@Sendable (ArchiveJobProgress) -> Void)? = nil
+    ) async -> BatchExtractItemOutcome {
+        let entryURL = volumeSet.entryVolumeURL
+        let displayName = entryURL.lastPathComponent
+
+        let destinationDir: URL
+        let didFallbackToDownloads: Bool
+        switch options.destinationMode {
+        case .currentFolder:
+            let resolved = ExtractDestinationResolver.resolve(
+                preference: .archiveDirectory,
+                archiveURL: entryURL,
+                originDirectoryURL: nil,
+                lastUsedDirectoryURL: nil,
+                downloadsDirectoryURL: options.fallbackDownloadsDirectory
+            )
+            destinationDir = resolved.url
+            didFallbackToDownloads = resolved.didFallbackFromUnwritableSource
+            onDestinationResolved?(resolved)
+        case .desktop(let desktopURL):
+            destinationDir = desktopURL
+            didFallbackToDownloads = false
+        case .customDirectory(let customURL):
+            destinationDir = customURL
+            didFallbackToDownloads = false
+        }
+
+        if Task.isCancelled {
+            return BatchExtractItemOutcome(
+                archiveURL: entryURL,
+                destinationURL: destinationDir,
+                succeeded: false,
+                wasCancelled: true,
+                didFallbackToDownloads: didFallbackToDownloads
+            )
+        }
+
+        onProgress?(ArchiveJobProgress(fractionCompleted: 0, currentPath: nil, statusText: "正在读取…"))
+
+        do {
+            let fingerprint = passwordStore != nil ? ArchiveFingerprint.compute(for: entryURL) : nil
+            let storedPassword = fingerprint.flatMap { passwordStore?.retrievePassword(forFingerprint: $0) }
+
+            let (listing, usedListPassword) = try await engine.listWithPasswordRetry(
+                url: entryURL,
+                initialPassword: storedPassword,
+                filenameEncoding: .auto,
+                fallbackEncoding: options.fallbackEncoding,
+                passwordProvider: passwordProvider
+            )
+
+            let request = ExtractRequest(
+                archiveURL: entryURL,
+                listing: listing,
+                selectedEntryPaths: nil,
+                destinationURL: destinationDir,
+                overwritePolicy: options.overwritePolicy,
+                rootFolderPolicy: options.rootFolderPolicy,
+                collisionNaming: options.collisionNaming,
+                password: usedListPassword ?? storedPassword
+            )
+
+            let extractOutcome = try await engine.extractWithPasswordRetry(
+                request: request,
+                conflictHandler: nil,
+                progress: onProgress,
+                passwordProvider: passwordProvider
+            )
+
+            // Save/update password ONLY after extraction succeeded AND user opted to remember it (D9)
+            if let finalPassword = extractOutcome.lastSuccessfulPassword,
+               !finalPassword.isEmpty,
+               let fp = fingerprint,
+               let passwordStore,
+               let shouldRemember = shouldRememberLastPassword,
+               await shouldRemember() {
+                passwordStore.savePassword(finalPassword, forFingerprint: fp, archiveLabel: displayName)
+            }
+
+            var trashNotice: String?
+            if options.moveToTrashOnSuccess {
+                let trashResult = trasher.trashIfEligible(
+                    requested: true,
+                    volumeURLs: listing.volumeURLs,
+                    result: extractOutcome.result,
+                    isSelectedOnly: false,
+                    isNestedTemporaryArchive: false
+                )
+                trashNotice = trashResult.nonFatalWarning ?? trashResult.skippedReason
+            }
+
+            return BatchExtractItemOutcome(
+                archiveURL: entryURL,
+                destinationURL: destinationDir,
+                succeeded: true,
+                usedFallbackEncoding: listing.usedFallbackEncoding,
+                extractedRootURLs: extractOutcome.result.extractedRootURLs,
+                trashNotice: trashNotice,
+                didFallbackToDownloads: didFallbackToDownloads
+            )
+        } catch is CancellationError {
+            return BatchExtractItemOutcome(
+                archiveURL: entryURL,
+                destinationURL: destinationDir,
+                succeeded: false,
+                wasCancelled: true,
+                didFallbackToDownloads: didFallbackToDownloads
+            )
+        } catch ArchiveError.cancelled {
+            return BatchExtractItemOutcome(
+                archiveURL: entryURL,
+                destinationURL: destinationDir,
+                succeeded: false,
+                wasCancelled: true,
+                didFallbackToDownloads: didFallbackToDownloads
+            )
+        } catch {
+            return BatchExtractItemOutcome(
+                archiveURL: entryURL,
+                destinationURL: destinationDir,
+                succeeded: false,
+                errorMessage: error.localizedDescription,
+                didFallbackToDownloads: didFallbackToDownloads
+            )
+        }
+    }
+
     public func runBatch(
         urls: [URL],
         options: BatchExtractOptions,
@@ -159,118 +303,27 @@ public struct BatchExtractCoordinator: Sendable {
                 break
             }
 
-            let entryURL = volumeSet.entryVolumeURL
-            let displayName = entryURL.lastPathComponent
-            onProgress?(BatchExtractProgress(
-                currentIndex: index + 1,
-                totalCount: total,
-                currentArchiveName: displayName,
-                itemProgress: ArchiveJobProgress(fractionCompleted: 0, currentPath: nil, statusText: "正在读取…")
-            ))
-
-            // Determine destination directory for this archive
-            let destinationDir: URL
-            switch options.destinationMode {
-            case .currentFolder:
-                let resolved = ExtractDestinationResolver.resolve(
-                    preference: .archiveDirectory,
-                    archiveURL: entryURL,
-                    originDirectoryURL: nil,
-                    lastUsedDirectoryURL: nil,
-                    downloadsDirectoryURL: options.fallbackDownloadsDirectory
-                )
-                destinationDir = resolved.url
-            case .desktop(let desktopURL):
-                destinationDir = desktopURL
-            case .customDirectory(let customURL):
-                destinationDir = customURL
-            }
-
-            do {
-                let fingerprint = passwordStore != nil ? ArchiveFingerprint.compute(for: entryURL) : nil
-                let storedPassword = fingerprint.flatMap { passwordStore?.retrievePassword(forFingerprint: $0) }
-
-                let (listing, usedListPassword) = try await engine.listWithPasswordRetry(
-                    url: entryURL,
-                    initialPassword: storedPassword,
-                    filenameEncoding: .auto,
-                    fallbackEncoding: options.fallbackEncoding,
-                    passwordProvider: passwordProvider
-                )
-
-                let request = ExtractRequest(
-                    archiveURL: entryURL,
-                    listing: listing,
-                    selectedEntryPaths: nil,
-                    destinationURL: destinationDir,
-                    overwritePolicy: options.overwritePolicy,
-                    rootFolderPolicy: options.rootFolderPolicy,
-                    password: usedListPassword ?? storedPassword
-                )
-
-                let extractOutcome = try await engine.extractWithPasswordRetry(
-                    request: request,
-                    conflictHandler: nil,
-                    progress: { jobProgress in
-                        onProgress?(BatchExtractProgress(
-                            currentIndex: index + 1,
-                            totalCount: total,
-                            currentArchiveName: displayName,
-                            itemProgress: jobProgress
-                        ))
-                    },
-                    passwordProvider: passwordProvider
-                )
-
-                // Save/update password ONLY after extraction succeeded AND user opted to remember it (D9)
-                if let finalPassword = extractOutcome.lastSuccessfulPassword,
-                   !finalPassword.isEmpty,
-                   let fp = fingerprint,
-                   let passwordStore,
-                   let shouldRemember = shouldRememberLastPassword,
-                   await shouldRemember() {
-                    passwordStore.savePassword(finalPassword, forFingerprint: fp, archiveLabel: displayName)
+            let displayName = volumeSet.entryVolumeURL.lastPathComponent
+            let outcome = await extractSingle(
+                volumeSet: volumeSet,
+                options: options,
+                passwordProvider: passwordProvider,
+                shouldRememberLastPassword: shouldRememberLastPassword,
+                onProgress: { jobProgress in
+                    onProgress?(BatchExtractProgress(
+                        currentIndex: index + 1,
+                        totalCount: total,
+                        currentArchiveName: displayName,
+                        itemProgress: jobProgress
+                    ))
                 }
+            )
 
-                var trashNotice: String?
-                if options.moveToTrashOnSuccess {
-                    let trashResult = trasher.trashIfEligible(
-                        requested: true,
-                        volumeURLs: listing.volumeURLs,
-                        result: extractOutcome.result,
-                        isSelectedOnly: false,
-                        isNestedTemporaryArchive: false
-                    )
-                    trashNotice = trashResult.nonFatalWarning ?? trashResult.skippedReason
-                }
-
-                outcomes.append(
-                    BatchExtractItemOutcome(
-                        archiveURL: entryURL,
-                        destinationURL: destinationDir,
-                        succeeded: true,
-                        usedFallbackEncoding: listing.usedFallbackEncoding,
-                        extractedRootURLs: extractOutcome.result.extractedRootURLs,
-                        trashNotice: trashNotice
-                    )
-                )
-            } catch is CancellationError {
+            if outcome.wasCancelled {
                 cancelled = true
                 break
-            } catch ArchiveError.cancelled {
-                cancelled = true
-                break
-            } catch {
-                // Single-archive failure does NOT interrupt remaining items in the batch!
-                outcomes.append(
-                    BatchExtractItemOutcome(
-                        archiveURL: entryURL,
-                        destinationURL: destinationDir,
-                        succeeded: false,
-                        errorMessage: error.localizedDescription
-                    )
-                )
             }
+            outcomes.append(outcome)
         }
 
         return BatchExtractSummary(outcomes: outcomes, wasCancelled: cancelled)

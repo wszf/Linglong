@@ -11,6 +11,7 @@ public struct ExtractRequest: Sendable {
     public let overwritePolicy: OverwritePolicy
     /// Smart extraction root-folder policy (D4). Defaults to `.never` for direct engine callers; UI & D6 default to `.whenMultipleTopLevel`.
     public let rootFolderPolicy: RootFolderPolicy
+    public let collisionNaming: CollisionNaming
     public let password: String?
 
     public init(
@@ -20,6 +21,7 @@ public struct ExtractRequest: Sendable {
         destinationURL: URL,
         overwritePolicy: OverwritePolicy = .ask,
         rootFolderPolicy: RootFolderPolicy = .never,
+        collisionNaming: CollisionNaming = .parenthesized,
         password: String? = nil
     ) {
         self.archiveURL = archiveURL
@@ -28,7 +30,30 @@ public struct ExtractRequest: Sendable {
         self.destinationURL = destinationURL
         self.overwritePolicy = overwritePolicy
         self.rootFolderPolicy = rootFolderPolicy
+        self.collisionNaming = collisionNaming
         self.password = password
+    }
+
+    /// Returns a copy preserving all configuration fields (including `collisionNaming` and `rootFolderPolicy`)
+    /// while updating password and optional overrides.
+    public func with(
+        password: String?,
+        listing: ArchiveListing? = nil,
+        selectedEntryPaths: Set<String>? = nil,
+        destinationURL: URL? = nil,
+        overwritePolicy: OverwritePolicy? = nil,
+        rootFolderPolicy: RootFolderPolicy? = nil
+    ) -> ExtractRequest {
+        ExtractRequest(
+            archiveURL: archiveURL,
+            listing: listing ?? self.listing,
+            selectedEntryPaths: selectedEntryPaths ?? self.selectedEntryPaths,
+            destinationURL: destinationURL ?? self.destinationURL,
+            overwritePolicy: overwritePolicy ?? self.overwritePolicy,
+            rootFolderPolicy: rootFolderPolicy ?? self.rootFolderPolicy,
+            collisionNaming: collisionNaming,
+            password: password
+        )
     }
 }
 
@@ -122,6 +147,7 @@ extension SevenZipEngine {
             rootFolderPolicy: request.rootFolderPolicy,
             archiveStem: archiveStem,
             isSelectedExtraction: request.selectedEntryPaths != nil,
+            collisionNaming: request.collisionNaming,
             conflictHandler: conflictHandler
         )
 

@@ -65,40 +65,65 @@ public enum ArchiveWindowRouter {
     }
 }
 
+/// Structured external open event carrying the URLs and Option-key state captured synchronously on arrival.
+public struct ExternalOpenBatch: Equatable, Sendable {
+    public let urls: [URL]
+    public let optionKeyHeld: Bool
+
+    public init(urls: [URL], optionKeyHeld: Bool = false) {
+        self.urls = urls
+        self.optionKeyHeld = optionKeyHeld
+    }
+}
+
 /// Buffers external file-open URLs delivered before the app scene wires its handler,
 /// then delivers them once ready without losing or duplicating events.
 @MainActor
 public final class ExternalURLQueue {
-    private var handler: (([URL]) -> Void)?
-    private var pendingURLs: [URL] = []
+    private var batchHandler: ((ExternalOpenBatch) -> Void)?
+    private var pendingBatches: [ExternalOpenBatch] = []
 
     public init() {}
 
     public var hasPendingURLs: Bool {
-        !pendingURLs.isEmpty
+        !pendingBatches.isEmpty
     }
 
-    public func enqueue(_ urls: [URL]) {
+    public func enqueue(_ urls: [URL], optionKeyHeld: Bool = false) {
         guard !urls.isEmpty else { return }
-        if let handler {
-            handler(urls)
+        let batch = ExternalOpenBatch(urls: urls, optionKeyHeld: optionKeyHeld)
+        if let batchHandler {
+            batchHandler(batch)
         } else {
-            pendingURLs.append(contentsOf: urls)
+            pendingBatches.append(batch)
         }
     }
 
-    /// Installs or updates the open handler. Returns any previously buffered URLs so the caller
-    /// can dispatch them immediately or on the next run-loop turn (avoiding state mutation during SwiftUI `body`).
+    /// Installs or updates the batch-aware open handler. Returns any previously buffered batches
+    /// preserving each batch's captured `optionKeyHeld` flag.
+    @discardableResult
+    public func installBatchHandler(_ newHandler: @escaping (ExternalOpenBatch) -> Void) -> [ExternalOpenBatch] {
+        self.batchHandler = newHandler
+        return drainPendingBatches()
+    }
+
+    public func drainPendingBatches() -> [ExternalOpenBatch] {
+        guard !pendingBatches.isEmpty else { return [] }
+        let batches = pendingBatches
+        pendingBatches.removeAll()
+        return batches
+    }
+
+    /// Legacy convenience wrapper that installs a URL-only handler and returns flattened pending URLs.
     @discardableResult
     public func installHandler(_ newHandler: @escaping ([URL]) -> Void) -> [URL] {
-        self.handler = newHandler
+        self.batchHandler = { batch in
+            newHandler(batch.urls)
+        }
         return drainPendingURLs()
     }
 
     public func drainPendingURLs() -> [URL] {
-        guard !pendingURLs.isEmpty else { return [] }
-        let urls = pendingURLs
-        pendingURLs.removeAll()
-        return urls
+        drainPendingBatches().flatMap(\.urls)
     }
 }

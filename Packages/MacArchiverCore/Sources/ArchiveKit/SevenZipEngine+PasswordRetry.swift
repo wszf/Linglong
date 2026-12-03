@@ -109,15 +109,7 @@ extension SevenZipEngine {
 
         while true {
             try Task.checkCancellation()
-            let attemptRequest = ExtractRequest(
-                archiveURL: request.archiveURL,
-                listing: request.listing,
-                selectedEntryPaths: request.selectedEntryPaths,
-                destinationURL: request.destinationURL,
-                overwritePolicy: request.overwritePolicy,
-                rootFolderPolicy: request.rootFolderPolicy,
-                password: currentPassword
-            )
+            let attemptRequest = request.with(password: currentPassword)
 
             do {
                 let result = try await extract(
@@ -196,7 +188,8 @@ extension SevenZipEngine {
     }
 
     /// Fallback for multi-password ZIP archives where different entries use different passwords.
-    /// Extracts each file entry trying known working passwords first, prompting specifically for any entry that fails.
+    /// Extracts each file entry into a shared private staging tree trying known working passwords first,
+    /// then moves the verified staging tree into destination so smart root-folder and collision naming apply uniformly.
     private func extractMultiPasswordPerEntry(
         request: ExtractRequest,
         initialPasswords: [String],
@@ -204,27 +197,37 @@ extension SevenZipEngine {
         progress: ArchiveProgressHandler?,
         passwordProvider: PasswordProvider
     ) async throws -> AuthenticatedExtractOutcome {
+        let volumeSet = try resolveAndValidateVolumeSet(for: request.archiveURL)
+        let entryURL = volumeSet.entryVolumeURL
+
         let listing: ArchiveListing
         if let provided = request.listing, !provided.requiresPasswordToList {
             listing = provided
         } else {
-            listing = try await list(url: request.archiveURL, password: initialPasswords.first)
+            listing = try await list(url: entryURL, password: initialPasswords.first)
         }
+
+        let pathGuard = PathGuard()
+        try pathGuard.validateRawPaths(entries: listing.entries, allowLinks: true)
 
         let targets = resolveSelectedEntries(in: listing, selectedPaths: request.selectedEntryPaths)
             .filter { !$0.isSynthetic }
+        try pathGuard.validateDecodedPaths(entries: targets, allowLinks: true)
+
         let fileTargets = targets.filter { !$0.isDirectory }
         let dirTargets = targets.filter { $0.isDirectory }
 
+        let combinedStaging = try PrivateTempDirectory(prefix: "multipw")
+        defer { combinedStaging.cleanup() }
+
         var knownPasswords = initialPasswords
-        var totalExtracted = 0
         var allWarnings: [String] = []
         var lastUsedPassword: String? = knownPasswords.last
 
-        // Materialize empty directories first
+        // Materialize empty directories inside private staging first
         let fm = FileManager.default
         for dir in dirTargets {
-            let dirURL = request.destinationURL.appendingPathComponent(dir.path)
+            let dirURL = combinedStaging.url.appendingPathComponent(dir.path)
             try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
         }
 
@@ -240,18 +243,17 @@ extension SevenZipEngine {
                 triedForThisEntry.insert(candidate)
                 do {
                     let res = try await extract(
-                        request: ExtractRequest(
-                            archiveURL: request.archiveURL,
+                        request: request.with(
+                            password: candidate,
                             listing: listing,
                             selectedEntryPaths: [entry.path],
-                            destinationURL: request.destinationURL,
-                            overwritePolicy: request.overwritePolicy,
-                            password: candidate
+                            destinationURL: combinedStaging.url,
+                            overwritePolicy: .overwriteAll,
+                            rootFolderPolicy: .never
                         ),
-                        conflictHandler: conflictHandler,
+                        conflictHandler: nil,
                         progress: nil
                     )
-                    totalExtracted += res.extractedItemCount
                     allWarnings.append(contentsOf: res.warnings)
                     lastUsedPassword = candidate
                     succeeded = true
@@ -280,18 +282,17 @@ extension SevenZipEngine {
 
                 do {
                     let res = try await extract(
-                        request: ExtractRequest(
-                            archiveURL: request.archiveURL,
+                        request: request.with(
+                            password: entered,
                             listing: listing,
                             selectedEntryPaths: [entry.path],
-                            destinationURL: request.destinationURL,
-                            overwritePolicy: request.overwritePolicy,
-                            password: entered
+                            destinationURL: combinedStaging.url,
+                            overwritePolicy: .overwriteAll,
+                            rootFolderPolicy: .never
                         ),
-                        conflictHandler: conflictHandler,
+                        conflictHandler: nil,
                         progress: nil
                     )
-                    totalExtracted += res.extractedItemCount
                     allWarnings.append(contentsOf: res.warnings)
                     if !knownPasswords.contains(entered) {
                         knownPasswords.append(entered)
@@ -304,11 +305,33 @@ extension SevenZipEngine {
             }
         }
 
+        let mover = StagingMover()
+        try mover.verifyStagingTree(at: combinedStaging.url)
+        let archiveStem = ArchiveStemExtractor.stem(for: entryURL)
+        let moveOutcome = try await mover.moveVerifiedTreeWithOutcome(
+            from: combinedStaging.url,
+            to: request.destinationURL,
+            overwritePolicy: request.overwritePolicy,
+            rootFolderPolicy: request.rootFolderPolicy,
+            archiveStem: archiveStem,
+            isSelectedExtraction: request.selectedEntryPaths != nil,
+            collisionNaming: request.collisionNaming,
+            conflictHandler: conflictHandler
+        )
+
+        let quarantineSources = volumeSet.volumeURLs.isEmpty ? [entryURL] : volumeSet.volumeURLs
+        QuarantinePropagator.propagateIfPresent(
+            from: quarantineSources,
+            to: moveOutcome.landedTopLevelURLs
+        )
+
         progress?(ArchiveJobProgress(fractionCompleted: 1.0, currentPath: nil, statusText: "解压完成"))
         return AuthenticatedExtractOutcome(
             result: ExtractResult(
                 destinationURL: request.destinationURL,
-                extractedItemCount: totalExtracted,
+                extractedItemCount: moveOutcome.movedItemCount,
+                skippedItemCount: moveOutcome.skippedItemCount,
+                extractedRootURLs: moveOutcome.landedTopLevelURLs,
                 warnings: allWarnings
             ),
             lastSuccessfulPassword: lastUsedPassword
