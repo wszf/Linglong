@@ -27,6 +27,7 @@ final class AppState {
     let settings = AppSettingsStore()
     let passwordStore: any PasswordStore = LegacyKeychainPasswordStore()
     let updateController: UpdateController
+    let defaultHandlerModel: DefaultHandlerModel
     @ObservationIgnored let quickExtractController: QuickExtractController
 
     @ObservationIgnored private var sessions: [UUID: ArchiveSession] = [:]
@@ -44,6 +45,16 @@ final class AppState {
     init() {
         let updateController = UpdateController(settings: settings)
         self.updateController = updateController
+        let infoDict = Bundle.main.infoDictionary ?? [:]
+        self.defaultHandlerModel = DefaultHandlerModel(
+            groups: DocumentTypeCatalog.groups(infoDictionary: infoDict),
+            service: SystemDefaultHandlerService(
+                ownBundleURL: Bundle.main.bundleURL,
+                infoDictionary: infoDict
+            ),
+            ownBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.wszf.Linglong",
+            installLocationWarning: SystemDefaultHandlerService.installLocationWarning(for: Bundle.main.bundleURL)
+        )
         self.quickExtractController = QuickExtractController(
             settings: settings,
             passwordStore: passwordStore,
@@ -526,6 +537,7 @@ final class AppState {
         if ProcessRegistry.shared.count > 0 { return true }
         if BatchExtractPanelController.shared.isRunning { return true }
         if updateController.hasActiveTransfer { return true }
+        if defaultHandlerModel.isBusy { return true }
         if quickExtractController.isActive { return true }
         if sessions.values.contains(where: { $0.isLoading || $0.isOpeningNestedArchive || $0.extractVM.isExtracting }) {
             return true

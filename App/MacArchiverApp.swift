@@ -87,6 +87,7 @@ struct MacArchiverApp: App {
                 settings: appState.settings,
                 passwordStore: appState.passwordStore,
                 updateController: appState.updateController,
+                defaultHandlerModel: appState.defaultHandlerModel,
                 onWindowAvailable: { [appState] window in
                     appState.registerAuxiliaryWindow(window, key: "settings")
                 }

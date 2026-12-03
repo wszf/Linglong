@@ -5,8 +5,9 @@ import ArchiveKit
 
 /// Scheme B · 细作 Settings window preserving every persistent Linglong setting.
 struct SettingsView: View {
-    private enum SectionTab: String, CaseIterable, Identifiable {
+    enum SectionTab: String, CaseIterable, Identifiable {
         case extraction = "解压策略"
+        case defaultApps = "默认程序"
         case encoding = "编码识别"
         case keychain = "钥匙串安全"
         case motion = "动态效果"
@@ -17,6 +18,7 @@ struct SettingsView: View {
         var icon: LinglongIconKind {
             switch self {
             case .extraction: return .newArchive
+            case .defaultApps: return .zip
             case .encoding: return .document
             case .keychain: return .encrypted
             case .motion: return .inProgress
@@ -28,12 +30,35 @@ struct SettingsView: View {
     @Bindable var settings: AppSettingsStore
     let passwordStore: any PasswordStore
     let updateController: UpdateController
-    var onWindowAvailable: ((NSWindow) -> Void)? = nil
+    let defaultHandlerModel: DefaultHandlerModel
+    let autoRefreshDefaultHandlersOnAppear: Bool
+    let ownBundleIdentifier: String
+    var onWindowAvailable: ((NSWindow) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @State private var selectedSection: SectionTab = .extraction
+    @State private var selectedSection: SectionTab
     @State private var didClearPasswords = false
+
+    init(
+        settings: AppSettingsStore,
+        passwordStore: any PasswordStore,
+        updateController: UpdateController,
+        defaultHandlerModel: DefaultHandlerModel,
+        initialSection: SectionTab = .extraction,
+        autoRefreshDefaultHandlersOnAppear: Bool = true,
+        ownBundleIdentifier: String = Bundle.main.bundleIdentifier ?? "com.wszf.Linglong",
+        onWindowAvailable: ((NSWindow) -> Void)? = nil
+    ) {
+        self.settings = settings
+        self.passwordStore = passwordStore
+        self.updateController = updateController
+        self.defaultHandlerModel = defaultHandlerModel
+        self.autoRefreshDefaultHandlersOnAppear = autoRefreshDefaultHandlersOnAppear
+        self.ownBundleIdentifier = ownBundleIdentifier
+        self.onWindowAvailable = onWindowAvailable
+        self._selectedSection = State(initialValue: initialSection)
+    }
 
     private var palette: LinglongPalette {
         LinglongPalette(colorScheme: colorScheme)
@@ -43,34 +68,42 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             sidebar
             LinglongHairline(palette: palette, vertical: true)
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
-                    switch selectedSection {
-                    case .extraction:
-                        openActionGroup
-                        extractionGroup
-                        encodingGroup
-                        passwordGroup
-                    case .encoding:
-                        encodingGroup
-                        infoNote(
-                            title: "保留原始文件名",
-                            body: "优先使用归档内的 Unicode 信息；当自动检测置信度不足时，按上述默认回退编码显示，并在主窗口顶部提示可随时手动切换。"
-                        )
-                    case .keychain:
-                        passwordGroup
-                        infoNote(
-                            title: "密码与路径安全",
-                            body: "压缩包密码按文件指纹加密存储于系统钥匙串，可在此一键清除。解压过程始终自动拦截路径穿越等不安全条目。"
-                        )
-                    case .motion:
-                        motionGroup
-                    case .updates:
-                        updatesGroup
+            Group {
+                if selectedSection == .defaultApps {
+                    defaultAppsPane
+                } else {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 20) {
+                            switch selectedSection {
+                            case .extraction:
+                                openActionGroup
+                                extractionGroup
+                                encodingGroup
+                                passwordGroup
+                            case .defaultApps:
+                                EmptyView()
+                            case .encoding:
+                                encodingGroup
+                                infoNote(
+                                    title: "保留原始文件名",
+                                    body: "优先使用归档内的 Unicode 信息；当自动检测置信度不足时，按上述默认回退编码显示，并在主窗口顶部提示可随时手动切换。"
+                                )
+                            case .keychain:
+                                passwordGroup
+                                infoNote(
+                                    title: "密码与路径安全",
+                                    body: "压缩包密码按文件指纹加密存储于系统钥匙串，可在此一键清除。解压过程始终自动拦截路径穿越等不安全条目。"
+                                )
+                            case .motion:
+                                motionGroup
+                            case .updates:
+                                updatesGroup
+                            }
+                        }
+                        .padding(24)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
                 }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.windowBackground)
@@ -79,6 +112,21 @@ struct SettingsView: View {
         .background(palette.windowBackground)
         .foregroundStyle(palette.textPrimary)
         .tint(palette.copper)
+        .task(id: selectedSection) {
+            if selectedSection == .defaultApps && autoRefreshDefaultHandlersOnAppear {
+                await defaultHandlerModel.refresh()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard selectedSection == .defaultApps,
+                  autoRefreshDefaultHandlersOnAppear,
+                  !defaultHandlerModel.isBusy else {
+                return
+            }
+            Task { @MainActor in
+                await defaultHandlerModel.refresh()
+            }
+        }
         .background(
             SettingsWindowObserver { window in
                 onWindowAvailable?(window)
@@ -131,6 +179,362 @@ struct SettingsView: View {
         .frame(width: 208)
         .frame(maxHeight: .infinity)
         .background(palette.sidebarBackground)
+    }
+
+    private var defaultAppsPane: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                defaultAppsSummaryCard
+
+                if let warning = defaultHandlerModel.installLocationWarning {
+                    HStack(alignment: .top, spacing: 8) {
+                        LinglongIconView(kind: .warning, size: 15, color: palette.warningText)
+                            .padding(.top, 1)
+                        Text(warning)
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.warningText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(palette.warningWash, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(palette.warningText.opacity(0.32), lineWidth: 0.65)
+                    )
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("安装位置提示：\(warning)")
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 14)
+
+            LinglongHairline(palette: palette)
+
+            ScrollView(.vertical, showsIndicators: true) {
+                VStack(alignment: .leading, spacing: 18) {
+                    defaultAppsSectionCard(
+                        title: "常用压缩格式",
+                        countBadge: "\(defaultHandlerModel.commonLinglongCount) / \(defaultHandlerModel.commonTotalCount)",
+                        rows: defaultHandlerModel.commonArchiveRows,
+                        footnote: nil
+                    )
+
+                    if !defaultHandlerModel.diskImageAndPackageRows.isEmpty {
+                        defaultAppsSectionCard(
+                            title: "磁盘映像与安装包（建议保持系统默认）",
+                            countBadge: nil,
+                            rows: defaultHandlerModel.diskImageAndPackageRows,
+                            footnote: "包含 .dmg、.iso、.apk、.ipa、.jar 等磁盘映像与安装包。上方「全部设为玲珑」不会改动这些类型；如需用玲珑查看或解包，可在对应行单独设置。"
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("部分系统版本在更改默认程序时可能弹出确认。操作不会自动撤销；如需恢复其他应用，请在 Finder 中选中文件 →「显示简介」→「打开方式」切换。")
+                        Text(".tar.gz、.tar.bz2、.tar.xz 等双后缀文件在 macOS 中按最后后缀归属外层压缩类型，设置「GZIP」「BZIP2」「XZ」即可分别覆盖。")
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.textSecondary)
+                    .lineSpacing(3)
+                    .padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 24)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+    }
+
+    private var defaultAppsSummaryCard: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("已有 \(defaultHandlerModel.commonLinglongCount) / \(defaultHandlerModel.commonTotalCount) 种常用格式默认由玲珑打开")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                    .monospacedDigit()
+                Text("全部已声明格式：\(defaultHandlerModel.linglongCount) / \(defaultHandlerModel.totalCount)（仅批量作用于常用压缩格式）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.textSecondary)
+                    .monospacedDigit()
+            }
+            Spacer(minLength: 8)
+            if defaultHandlerModel.isBatchRunning {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Button("停止") {
+                        defaultHandlerModel.stopBatch()
+                    }
+                    .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
+                    .disabled(defaultHandlerModel.isStoppingBatch)
+                    .accessibilityLabel("停止批量设为玲珑")
+                }
+            } else {
+                Button("全部设为玲珑") {
+                    Task { @MainActor in
+                        await defaultHandlerModel.setAll()
+                    }
+                }
+                .buttonStyle(LinglongButtonStyle(palette: palette, primary: true, compact: true))
+                .disabled(
+                    defaultHandlerModel.isBusy
+                        || !defaultHandlerModel.canModifyDefaults
+                        || !defaultHandlerModel.hasPendingCommonArchives
+                )
+                .accessibilityLabel("将全部常用压缩格式设为玲珑打开")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(palette.hairline, lineWidth: 0.7)
+        )
+    }
+
+    private func defaultAppsSectionCard(
+        title: String,
+        countBadge: String?,
+        rows: [DefaultHandlerModel.Row],
+        footnote: String?
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(palette.textPrimary)
+                Spacer(minLength: 8)
+                if let countBadge {
+                    Text(countBadge)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.textSecondary)
+                        .monospacedDigit()
+                }
+            }
+            .padding(.horizontal, 4)
+
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    if index > 0 {
+                        LinglongHairline(palette: palette)
+                    }
+                    defaultHandlerRow(row)
+                }
+            }
+            .padding(.horizontal, 14)
+            .font(.system(size: 13))
+            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(palette.hairline, lineWidth: 0.7)
+            )
+
+            if let footnote {
+                Text(footnote)
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.textSecondary)
+                    .lineSpacing(3)
+                    .padding(.horizontal, 4)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func defaultHandlerRow(_ row: DefaultHandlerModel.Row) -> some View {
+        let subtitle = ArchiveExtensionResolver.displaySubtitle(for: row.group)
+        let titleTooltip = row.group.name == row.group.displayName
+            ? row.group.displayName
+            : "\(row.group.displayName)（\(row.group.name)）"
+
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.group.displayName)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(palette.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(titleTooltip)
+
+                    Text(subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(subtitle)
+                }
+                .layoutPriority(1)
+
+                Spacer(minLength: 6)
+
+                defaultHandlerStatusBadge(for: row)
+
+                defaultHandlerActionButton(for: row)
+            }
+
+            switch row.phase {
+            case .cancelled:
+                Text("已取消")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .failed(let message):
+                Text("失败：\(message)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.dangerText)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .idle, .working:
+                EmptyView()
+            }
+        }
+        .padding(.vertical, 8)
+        .frame(minHeight: 46, alignment: .center)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(row.group.displayName)，\(subtitle)")
+        .accessibilityValue(accessibilityStatusDescription(for: row))
+    }
+
+    @ViewBuilder
+    private func defaultHandlerStatusBadge(for row: DefaultHandlerModel.Row) -> some View {
+        switch row.status {
+        case .linglong:
+            HStack(spacing: 5) {
+                linglongStatusIcon(for: row)
+                Text("玲珑")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(palette.copper)
+                    .lineLimit(1)
+                CheckmarkShape()
+                    .stroke(palette.copper, style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+                    .frame(width: 9, height: 7)
+            }
+            .accessibilityLabel("当前默认程序：玲珑")
+
+        case .other(let app):
+            HStack(spacing: 6) {
+                Image(nsImage: AppIconCache.shared.icon(for: app.url))
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 20, height: 20)
+                Text(app.displayName)
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSecondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(app.displayName)
+            }
+            .frame(maxWidth: 138, alignment: .trailing)
+            .accessibilityLabel("当前默认程序：\(app.displayName)")
+
+        case .mixed:
+            let breakdown = ArchiveExtensionResolver.mixedBreakdownText(
+                for: row,
+                ownBundleIdentifier: ownBundleIdentifier
+            )
+            Text("混合")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(palette.warningText)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2)
+                .background(palette.warningWash, in: Capsule())
+                .help(breakdown)
+                .accessibilityLabel("当前默认程序：混合")
+                .accessibilityValue(breakdown.replacingOccurrences(of: "\n", with: "；"))
+
+        case .none:
+            Text("无")
+                .font(.system(size: 12))
+                .foregroundStyle(palette.textTertiary)
+                .accessibilityLabel("当前默认程序：无")
+        }
+    }
+
+    @ViewBuilder
+    private func linglongStatusIcon(for row: DefaultHandlerModel.Row) -> some View {
+        if Bundle.main.bundleURL.pathExtension.lowercased() == "app" {
+            Image(nsImage: AppIconCache.shared.icon(for: Bundle.main.bundleURL))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 18, height: 18)
+        } else if let appURL = row.handlersByUTI.values.compactMap({ $0?.url }).first,
+                  appURL.pathExtension.lowercased() == "app",
+                  FileManager.default.fileExists(atPath: appURL.path) {
+            Image(nsImage: AppIconCache.shared.icon(for: appURL))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 18, height: 18)
+        } else {
+            LinglongIconView(kind: .zip, size: 17, color: palette.copper)
+        }
+    }
+
+    @ViewBuilder
+    private func defaultHandlerActionButton(for row: DefaultHandlerModel.Row) -> some View {
+        if row.phase == .working {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 74, height: 28)
+                .accessibilityLabel("正在设置\(row.group.displayName)")
+        } else if row.status == .linglong {
+            Button {
+            } label: {
+                Text("已设置")
+                    .frame(minWidth: 50)
+            }
+            .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
+            .disabled(true)
+            .accessibilityLabel("\(row.group.displayName)已默认由玲珑打开")
+        } else {
+            let isRetry: Bool = {
+                if case .failed = row.phase { return true }
+                return false
+            }()
+            let buttonTitle = isRetry ? "重试" : "设为玲珑"
+            Button {
+                Task { @MainActor in
+                    await defaultHandlerModel.setDefault(groupID: row.id)
+                }
+            } label: {
+                Text(buttonTitle)
+                    .frame(minWidth: 50)
+            }
+            .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
+            .disabled(defaultHandlerModel.isBusy || !defaultHandlerModel.canModifyDefaults)
+            .accessibilityLabel("\(buttonTitle)：\(row.group.displayName)")
+        }
+    }
+
+    private func accessibilityStatusDescription(for row: DefaultHandlerModel.Row) -> String {
+        let base: String
+        switch row.status {
+        case .linglong:
+            base = "当前默认程序为玲珑"
+        case .other(let app):
+            base = "当前默认程序为\(app.displayName)"
+        case .mixed:
+            let breakdown = ArchiveExtensionResolver.mixedBreakdownText(
+                for: row,
+                ownBundleIdentifier: ownBundleIdentifier
+            ).replacingOccurrences(of: "\n", with: "；")
+            base = "当前默认程序混合（\(breakdown)）"
+        case .none:
+            base = "当前无默认程序"
+        }
+
+        switch row.phase {
+        case .idle:
+            return base
+        case .working:
+            return "\(base)，正在设置"
+        case .cancelled:
+            return "\(base)，已取消"
+        case .failed(let message):
+            return "\(base)，失败：\(message)"
+        }
     }
 
     private var openActionGroup: some View {
