@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 @testable import Domain
 
 @Suite("Finder Info.plist & Entitlements Verification Tests")
@@ -73,6 +74,28 @@ struct InfoPlistVerificationTests {
         "org.7-zip.split-archive",
         "public.zip-archive.first-part",
         "com.rarlab.rar-split-archive",
+    ]
+
+    /// Apple system built-in UTIs referenced in CFBundleDocumentTypes without UTImportedTypeDeclarations.
+    /// Keeping an explicit closed set catches missing imported declarations even on dev machines with third-party archivers installed.
+    static let knownSystemArchiveUTIs: Set<String> = [
+        "public.zip-archive",
+        "com.pkware.zip-archive",
+        "public.tar-archive",
+        "org.gnu.gnu-tar-archive",
+        "org.gnu.gnu-zip-archive",
+        "org.gnu.gnu-zip-tar-archive",
+        "public.bzip2-archive",
+        "com.microsoft.cab",
+        "public.cpio-archive",
+        "com.apple.bom-compressed-cpio",
+        "com.apple.xar-archive",
+        "public.z-archive",
+        "com.sun.java-archive",
+        "com.sun.web-application-archive",
+        "public.iso-image",
+        "com.apple.disk-image-udif",
+        "com.apple.itunes.ipa",
     ]
 
     /// System UTIs that must NOT be re-declared in UTImportedTypeDeclarations.
@@ -273,5 +296,68 @@ struct InfoPlistVerificationTests {
         #expect(source.contains("appDelegate.configure("), "MacArchiverApp must configure AppDelegate before any window appears")
         #expect(source.contains(".handlesExternalEvents(matching: [])"), "Main WindowGroup must keep handlesExternalEvents(matching: []) so AppDelegate owns deduplication")
         #expect(!source.contains("createEmptySessionID()"), "WindowGroup defaultValue must be pure UUID() so SwiftUI does not leak phantom windowless sessions")
+    }
+
+    @Test("Every CFBundleDocumentTypes UTI is either declared in UTImported/ExportedTypeDeclarations or a non-dynamic Apple system UTI")
+    func verifyDocumentUTIsResolvableAndClosed() throws {
+        let plistURL = TestFixtures.projectRoot.appendingPathComponent("App/Info.plist")
+        let plist = try loadPlist(at: plistURL)
+
+        let docTypes = try #require(plist["CFBundleDocumentTypes"] as? [[String: Any]])
+        var seenUTIs: Set<String> = []
+        var allDocUTIs: [String] = []
+        for doc in docTypes {
+            let utis = try #require(doc["LSItemContentTypes"] as? [String])
+            #expect(!utis.isEmpty, "CFBundleDocumentTypes entry must not have empty LSItemContentTypes")
+            for uti in utis {
+                #expect(seenUTIs.insert(uti).inserted, "Duplicate UTI across CFBundleDocumentTypes: \(uti)")
+                allDocUTIs.append(uti)
+            }
+        }
+
+        let imported = (plist["UTImportedTypeDeclarations"] as? [[String: Any]]) ?? []
+        let exported = (plist["UTExportedTypeDeclarations"] as? [[String: Any]]) ?? []
+        let declaredUTIs = Set((imported + exported).compactMap { $0["UTTypeIdentifier"] as? String })
+
+        for uti in allDocUTIs {
+            if declaredUTIs.contains(uti) {
+                continue
+            }
+            #expect(
+                Self.knownSystemArchiveUTIs.contains(uti),
+                "UTI '\(uti)' is neither declared in UTImportedTypeDeclarations nor in knownSystemArchiveUTIs"
+            )
+            let resolved = try #require(UTType(uti), "System UTI '\(uti)' failed to resolve via UTType")
+            #expect(!resolved.isDynamic, "System UTI '\(uti)' unexpectedly resolved as a dynamic UTType")
+        }
+
+        // Verify DocumentTypeCatalog stays in sync with expectedDocumentUTIs
+        let groups = DocumentTypeCatalog.groups(infoDictionary: plist)
+        #expect(groups.count == 29)
+        let catalogUTIs = Set(groups.flatMap(\.contentTypeIdentifiers))
+        #expect(catalogUTIs == Self.expectedDocumentUTIs)
+    }
+
+    @Test("SettingsView and MacArchiverApp introduce no extra SwiftUI Window scenes and tests never invoke system default-handler mutation APIs")
+    func verifySettingsWiringAndTestSafety() throws {
+        let windowScenePattern = #/\bWindow\s*\(/#
+        let appURL = TestFixtures.projectRoot.appendingPathComponent("App/MacArchiverApp.swift")
+        let appSource = try String(contentsOf: appURL, encoding: .utf8)
+        #expect(appSource.firstMatch(of: windowScenePattern) == nil, "MacArchiverApp must not declare a SwiftUI Window scene")
+
+        let settingsURL = TestFixtures.projectRoot.appendingPathComponent("Features/Settings/SettingsView.swift")
+        let settingsSource = try String(contentsOf: settingsURL, encoding: .utf8)
+        #expect(settingsSource.firstMatch(of: windowScenePattern) == nil, "SettingsView must not declare a SwiftUI Window scene")
+
+        let testsRoot = TestFixtures.projectRoot.appendingPathComponent("Packages/MacArchiverCore/Tests")
+        let enumerator = FileManager.default.enumerator(at: testsRoot, includingPropertiesForKeys: nil)
+        let forbiddenWorkspaceCall = "setDefault" + "Application("
+        let forbiddenLSCall = "LSSet" + "Default"
+        while let fileURL = enumerator?.nextObject() as? URL {
+            guard fileURL.pathExtension == "swift" else { continue }
+            let content = try String(contentsOf: fileURL, encoding: .utf8)
+            #expect(!content.contains(forbiddenWorkspaceCall), "Test file must never call \(forbiddenWorkspaceCall): \(fileURL.lastPathComponent)")
+            #expect(!content.contains(forbiddenLSCall), "Test file must never call \(forbiddenLSCall): \(fileURL.lastPathComponent)")
+        }
     }
 }
