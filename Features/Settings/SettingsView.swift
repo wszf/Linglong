@@ -136,7 +136,7 @@ struct SettingsView: View {
     private var openActionGroup: some View {
         settingsSection(
             title: "打开压缩包",
-            footnote: "在 Finder 中双击或用「打开方式」打开压缩包时生效。按住 ⌥ 打开会临时切换为另一种方式（建议按住 ⌥ 点击「打开方式 → 玲珑」或在打开时保持按住 ⌥；Finder 中 ⌥ + 双击会同时关闭所在 Finder 窗口）。从玲珑菜单「打开压缩包…」或拖入窗口始终进入浏览。"
+            footnote: "在 Finder 中双击或用「打开方式」打开压缩包时生效。按住 ⌥ 打开会临时切换为另一种方式。从玲珑菜单「打开压缩包…」或拖入窗口始终进入浏览。"
         ) {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
