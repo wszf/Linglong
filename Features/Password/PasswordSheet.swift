@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PasswordSheet: View {
     @Bindable var controller: PasswordPromptController
+    var footnote: String = "默认仅在当前窗口会话中缓存在内存；勾选后仅在验证成功时加密保存至钥匙串，若钥匙串不可用将静默回退。"
     @FocusState private var isFieldFocused: Bool
 
     var body: some View {
@@ -47,7 +48,7 @@ struct PasswordSheet: View {
                 Toggle("记住此压缩包的密码（存入钥匙串）", isOn: $controller.rememberInKeychain)
                     .font(.callout)
 
-                Text("默认仅在当前窗口会话中缓存在内存；勾选后仅在验证成功时加密保存至钥匙串，若钥匙串不可用将静默回退。")
+                Text(footnote)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
 

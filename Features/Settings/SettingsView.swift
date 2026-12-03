@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import Domain
 import ArchiveKit
 
@@ -27,6 +28,7 @@ struct SettingsView: View {
     @Bindable var settings: AppSettingsStore
     let passwordStore: any PasswordStore
     let updateController: UpdateController
+    var onWindowAvailable: ((NSWindow) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -77,6 +79,11 @@ struct SettingsView: View {
         .background(palette.windowBackground)
         .foregroundStyle(palette.textPrimary)
         .tint(palette.copper)
+        .background(
+            SettingsWindowObserver { window in
+                onWindowAvailable?(window)
+            }
+        )
     }
 
     private var sidebar: some View {
@@ -426,5 +433,36 @@ struct SettingsView: View {
                 .lineSpacing(4)
         }
         .padding(.horizontal, 4)
+    }
+}
+
+private struct SettingsWindowObserver: NSViewRepresentable {
+    let onWindowAvailable: (NSWindow) -> Void
+
+    final class ObserverView: NSView {
+        var onWindowAvailable: ((NSWindow) -> Void)?
+        private weak var lastReportedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            reportWindowIfNeeded()
+        }
+
+        func reportWindowIfNeeded() {
+            guard let window, window !== lastReportedWindow else { return }
+            lastReportedWindow = window
+            onWindowAvailable?(window)
+        }
+    }
+
+    func makeNSView(context: Context) -> ObserverView {
+        let view = ObserverView()
+        view.onWindowAvailable = onWindowAvailable
+        return view
+    }
+
+    func updateNSView(_ nsView: ObserverView, context: Context) {
+        nsView.onWindowAvailable = onWindowAvailable
+        nsView.reportWindowIfNeeded()
     }
 }

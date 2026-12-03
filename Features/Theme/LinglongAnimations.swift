@@ -119,6 +119,7 @@ struct LinglongExtractionEmblem: View {
     let isPaused: Bool
     let reduceMotion: Bool
     var completedAt: Date? = nil
+    var detail: Bool = true
 
     @State private var startedAt = Date()
     @State private var fallbackCompletedAt: Date?
@@ -128,13 +129,15 @@ struct LinglongExtractionEmblem: View {
         isComplete: Bool,
         isPaused: Bool,
         reduceMotion: Bool,
-        completedAt: Date? = nil
+        completedAt: Date? = nil,
+        detail: Bool = true
     ) {
         self.progress = progress
         self.isComplete = isComplete
         self.isPaused = isPaused
         self.reduceMotion = reduceMotion
         self.completedAt = completedAt
+        self.detail = detail
         self._fallbackCompletedAt = State(initialValue: isComplete ? (completedAt ?? Date()) : nil)
     }
 
@@ -202,7 +205,8 @@ struct LinglongExtractionEmblem: View {
             handleLight: isComplete ? (1 - completionRatio) * 0.35 : 0.35,
             lidLift: lidLift,
             fileSettlePhase: settlePhase,
-            showSettlingFiles: showFiles
+            showSettlingFiles: showFiles,
+            detail: detail
         )
     }
 }

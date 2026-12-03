@@ -13,6 +13,8 @@ final class UpdateWindowController {
     private var hostingController: NSHostingController<UpdateView>?
     private var hasPositionedOnce = false
 
+    var liveWindow: NSWindow? { window }
+
     init(controller: UpdateController) {
         self.controller = controller
     }

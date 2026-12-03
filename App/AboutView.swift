@@ -11,6 +11,8 @@ final class AboutWindowController {
     private static let logger = Logger(subsystem: "com.wszf.Linglong", category: "window")
     private var window: NSWindow?
 
+    var liveWindow: NSWindow? { window }
+
     private init() {}
 
     func show() {

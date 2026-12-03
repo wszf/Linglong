@@ -19,6 +19,7 @@ final class PasswordPromptController {
     /// Default unchecked.
     var rememberInKeychain: Bool = false
     private(set) var lastSubmittedRememberChoice: Bool = false
+    @ObservationIgnored var onPresentationChanged: ((Bool) -> Void)?
 
     var isPresenting: Bool {
         currentRequest != nil
@@ -55,6 +56,7 @@ final class PasswordPromptController {
                 message: message,
                 continuation: continuation
             )
+            self.onPresentationChanged?(true)
         }
     }
 
@@ -67,6 +69,7 @@ final class PasswordPromptController {
         rememberInKeychain = false
         lastSubmittedRememberChoice = remember
         currentRequest = nil
+        onPresentationChanged?(false)
         req.continuation.resume(returning: entered)
     }
 
@@ -76,6 +79,7 @@ final class PasswordPromptController {
         rememberInKeychain = false
         lastSubmittedRememberChoice = false
         currentRequest = nil
+        onPresentationChanged?(false)
         req.continuation.resume(returning: nil)
     }
 

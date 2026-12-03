@@ -43,6 +43,24 @@ final class UpdateController {
     @ObservationIgnored private var isPreviewMode = false
     @ObservationIgnored private var isEndToEndAutoInstall = false
     @ObservationIgnored var isSuppressedForFinderService = false
+    @ObservationIgnored var isSuppressedForQuickExtract = false
+
+    private var isAutomaticUpdateSuppressed: Bool {
+        isSuppressedForFinderService || isSuppressedForQuickExtract
+    }
+
+    var liveWindow: NSWindow? {
+        windowController?.liveWindow
+    }
+
+    var hasActiveTransfer: Bool {
+        switch phase {
+        case .downloading, .verifying, .readyToInstall, .installing:
+            return true
+        case .idle, .checking, .upToDate, .available, .manualInstallRequired, .failed:
+            return false
+        }
+    }
 
     init(settings: AppSettingsStore) {
         self.settings = settings
@@ -128,7 +146,7 @@ final class UpdateController {
             while !Task.isCancelled {
                 guard let self else { return }
                 if self.settings.automaticallyCheckForUpdates,
-                   !self.isSuppressedForFinderService,
+                   !self.isAutomaticUpdateSuppressed,
                    UpdateSchedule.isCheckDue(lastCheck: self.settings.lastUpdateCheck, now: Date()) {
                     self.checkForUpdates(userInitiated: false)
                 }
@@ -217,7 +235,7 @@ final class UpdateController {
                 switch decision {
                 case .available(let candidate):
                     self.phase = .available(candidate)
-                    if self.shouldPresentCheckResult || !self.isSuppressedForFinderService {
+                    if self.shouldPresentCheckResult || !self.isAutomaticUpdateSuppressed {
                         self.presentUpdateWindow()
                     }
                     #if DEBUG

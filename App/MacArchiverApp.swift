@@ -19,20 +19,29 @@ struct MacArchiverApp: App {
         }
         let _ = {
             appState.configureOpenWindow(openArchiveWindow)
-            appDelegate.configure(
-                onOpenURLs: { [appState] urls in
-                    appState.handleExternalOpen(urls: urls)
-                },
-                onReopenWithoutVisibleWindows: { [appState] in
-                    appState.openNewEmptyWindow()
-                },
-                onFinderService: { [appState] kind, urls in
-                    appState.handleFinderService(kind: kind, urls: urls)
+            appState.runAppLifecycleSetupOnce {
+                appDelegate.configure(
+                    onOpenBatch: { [appState] batch, isColdLaunch in
+                        appState.handleExternalOpen(
+                            urls: batch.urls,
+                            optionKeyHeld: batch.optionKeyHeld,
+                            isColdLaunchOpen: isColdLaunch
+                        )
+                    },
+                    onReopen: { [appState] hasVisibleWindows in
+                        appState.handleApplicationReopen(hasVisibleWindows: hasVisibleWindows)
+                    },
+                    onFinderService: { [appState] kind, urls in
+                        appState.handleFinderService(kind: kind, urls: urls)
+                    },
+                    onPrepareColdBatches: { [appState] batches, launchedByOpenEvent in
+                        appState.prepareForColdExternalBatches(batches, launchedByOpenEvent: launchedByOpenEvent)
+                    }
+                )
+                // Defer starting update checks/preview to next main runloop turn so NSApp is initialized.
+                DispatchQueue.main.async { [appState] in
+                    appState.startAutomaticUpdateChecksIfNeeded()
                 }
-            )
-            // Defer starting update checks/preview to next main runloop turn so NSApp is initialized.
-            DispatchQueue.main.async { [appState] in
-                appState.startAutomaticUpdateChecksIfNeeded()
             }
         }()
 
@@ -46,13 +55,14 @@ struct MacArchiverApp: App {
         }
         .defaultSize(width: 1000, height: 640)
         // External URL opening goes exclusively through AppDelegate.application(_:open:).
-        // The About window is presented via AboutWindowController (not a SwiftUI Window scene) so external
-        // file-open events can never be misrouted to About or restore About on launch.
+        // The About window, Update window, Batch Extract panel, and Quick Extract HUD are all presented
+        // via AppKit controllers (not SwiftUI Window scenes) so external open events can never be misrouted.
         .handlesExternalEvents(matching: [])
         .commands {
             CommandGroup(replacing: .appInfo) {
-                AboutMenuButton()
+                AboutMenuButton(appState: appState)
                 Button("检查更新…") {
+                    appState.revokeAutoQuitEligibility()
                     appState.updateController.checkForUpdates(userInitiated: true)
                 }
             }
@@ -76,7 +86,10 @@ struct MacArchiverApp: App {
             SettingsView(
                 settings: appState.settings,
                 passwordStore: appState.passwordStore,
-                updateController: appState.updateController
+                updateController: appState.updateController,
+                onWindowAvailable: { [appState] window in
+                    appState.registerAuxiliaryWindow(window, key: "settings")
+                }
             )
         }
     }
@@ -99,8 +112,11 @@ private struct ArchiveWindowHost: View {
 }
 
 private struct AboutMenuButton: View {
+    let appState: AppState
+
     var body: some View {
         Button("关于玲珑") {
+            appState.revokeAutoQuitEligibility()
             AboutWindowController.shared.show()
         }
     }
@@ -122,7 +138,9 @@ private struct FileMenuCommands: View {
         .keyboardShortcut("o", modifiers: .command)
 
         Button("新建空窗口") {
-            openWindow(id: "archive", value: UUID())
+            appState.openNewEmptyWindow(openWindow: { id in
+                openWindow(id: "archive", value: id)
+            })
         }
         .keyboardShortcut("n", modifiers: .command)
     }

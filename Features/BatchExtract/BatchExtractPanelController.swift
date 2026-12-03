@@ -198,6 +198,9 @@ final class BatchExtractPanelController: NSWindowController, NSWindowDelegate {
 
     private let viewModel = BatchExtractPanelViewModel()
 
+    var liveWindow: NSWindow? { window }
+    var isRunning: Bool { viewModel.isRunning }
+
     private init() {
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 440, height: 180),

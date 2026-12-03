@@ -14,24 +14,35 @@ struct MainWindowView: View {
     }
 }
 
+/// Synchronously reports the hosting `NSWindow` inside `viewDidMoveToWindow()` before the first frame
+/// renders so cold-start quick extract can suppress auto-created blank windows without flashing.
 private struct WindowAccessor: NSViewRepresentable {
     let onWindowAvailable: (NSWindow) -> Void
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async { [weak view] in
-            if let window = view?.window {
-                onWindowAvailable(window)
-            }
+    final class WindowObserverView: NSView {
+        var onWindowAvailable: ((NSWindow) -> Void)?
+        private weak var lastReportedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            reportWindowIfNeeded()
         }
+
+        func reportWindowIfNeeded() {
+            guard let window, window !== lastReportedWindow else { return }
+            lastReportedWindow = window
+            onWindowAvailable?(window)
+        }
+    }
+
+    func makeNSView(context: Context) -> WindowObserverView {
+        let view = WindowObserverView()
+        view.onWindowAvailable = onWindowAvailable
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async { [weak nsView] in
-            if let window = nsView?.window {
-                onWindowAvailable(window)
-            }
-        }
+    func updateNSView(_ nsView: WindowObserverView, context: Context) {
+        nsView.onWindowAvailable = onWindowAvailable
+        nsView.reportWindowIfNeeded()
     }
 }
