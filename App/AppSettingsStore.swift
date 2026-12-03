@@ -7,6 +7,8 @@ import Domain
 @Observable
 final class AppSettingsStore {
     private enum Keys {
+        static let archiveOpenAction = "Linglong.settings.archiveOpenAction"
+        static let quickExtractQuitWhenDone = "Linglong.settings.quickExtractQuitWhenDone"
         static let defaultFallbackEncoding = "Linglong.settings.defaultFallbackEncoding"
         static let defaultDestinationPreference = "Linglong.settings.defaultDestinationPreference"
         static let defaultRootFolderPolicy = "Linglong.settings.defaultRootFolderPolicy"
@@ -26,6 +28,20 @@ final class AppSettingsStore {
     }
 
     private let defaults: UserDefaults
+
+    /// Default action when opening an archive externally (e.g. Finder double-click or Open With).
+    var archiveOpenAction: ArchiveOpenAction {
+        didSet {
+            defaults.set(archiveOpenAction.rawValue, forKey: Keys.archiveOpenAction)
+        }
+    }
+
+    /// Whether to automatically quit after a cold-start quick extract when no other windows remain open.
+    var quickExtractQuitWhenDone: Bool {
+        didSet {
+            defaults.set(quickExtractQuitWhenDone, forKey: Keys.quickExtractQuitWhenDone)
+        }
+    }
 
     /// Fallback encoding used when automatic ZIP filename encoding detection confidence is below threshold.
     /// Defaults to GB18030 for Simplified Chinese UI.
@@ -105,6 +121,20 @@ final class AppSettingsStore {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         Self.migrateLegacyKeysIfNeeded(in: defaults)
+
+        if let raw = defaults.string(forKey: Keys.archiveOpenAction),
+           let parsed = ArchiveOpenAction(rawValue: raw) {
+            self.archiveOpenAction = parsed
+        } else {
+            self.archiveOpenAction = .extract
+        }
+
+        if defaults.object(forKey: Keys.quickExtractQuitWhenDone) != nil {
+            self.quickExtractQuitWhenDone = defaults.bool(forKey: Keys.quickExtractQuitWhenDone)
+        } else {
+            self.quickExtractQuitWhenDone = true
+        }
+
         if let raw = defaults.string(forKey: Keys.defaultFallbackEncoding),
            let parsed = FilenameEncoding(rawValue: raw),
            parsed != .auto {

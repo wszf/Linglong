@@ -45,6 +45,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 20) {
                     switch selectedSection {
                     case .extraction:
+                        openActionGroup
                         extractionGroup
                         encodingGroup
                         passwordGroup
@@ -123,6 +124,38 @@ struct SettingsView: View {
         .frame(width: 208)
         .frame(maxHeight: .infinity)
         .background(palette.sidebarBackground)
+    }
+
+    private var openActionGroup: some View {
+        settingsSection(
+            title: "打开压缩包",
+            footnote: "在 Finder 中双击或用「打开方式」打开压缩包时生效。按住 ⌥ 打开会临时切换为另一种方式（建议按住 ⌥ 点击「打开方式 → 玲珑」或在打开时保持按住 ⌥；Finder 中 ⌥ + 双击会同时关闭所在 Finder 窗口）。从玲珑菜单「打开压缩包…」或拖入窗口始终进入浏览。"
+        ) {
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Text("打开压缩包时：")
+                    Spacer(minLength: 8)
+                    Picker("打开压缩包时", selection: $settings.archiveOpenAction) {
+                        ForEach(ArchiveOpenAction.allCases) { action in
+                            Text(action.displayName).tag(action)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .frame(width: 230)
+                }
+                .frame(height: 42)
+
+                LinglongHairline(palette: palette)
+
+                toggleRow(
+                    "解压完成后若无其他窗口则自动退出",
+                    value: $settings.quickExtractQuitWhenDone,
+                    isEnabled: settings.archiveOpenAction == .extract
+                )
+            }
+            .padding(.horizontal, 16)
+        }
     }
 
     private var extractionGroup: some View {
@@ -369,14 +402,17 @@ struct SettingsView: View {
         }
     }
 
-    private func toggleRow(_ title: String, value: Binding<Bool>) -> some View {
+    private func toggleRow(_ title: String, value: Binding<Bool>, isEnabled: Bool = true) -> some View {
         HStack(spacing: 12) {
             Text(title)
+                .foregroundStyle(isEnabled ? palette.textPrimary : palette.textTertiary)
             Spacer(minLength: 12)
             LinglongToggleSwitch(isOn: value, palette: palette)
                 .accessibilityLabel(title)
         }
         .frame(height: 42)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.55)
     }
 
     private func infoNote(title: String, body: String) -> some View {
