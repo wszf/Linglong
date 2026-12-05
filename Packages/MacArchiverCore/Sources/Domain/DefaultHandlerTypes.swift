@@ -539,8 +539,100 @@ public enum DefaultHandlerSetFailure: Error, Sendable, Equatable, LocalizedError
     }
 }
 
-/// Abstraction over macOS LaunchServices default-handler lookup and assignment.
+/// Persistence abstraction recording the original non-Linglong handler before Linglong takes over a UTI.
+public protocol PreviousHandlerStore: Sendable {
+    func previous(forContentType id: String) -> HandlerApp?
+    func record(_ app: HandlerApp, forContentType id: String)
+    func clear(forContentType id: String)
+}
+
+/// Thread-safe in-memory implementation of `PreviousHandlerStore` for tests, previews, and default injection.
+public final class InMemoryPreviousHandlerStore: PreviousHandlerStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [String: HandlerApp]
+
+    public init(initial: [String: HandlerApp] = [:]) {
+        self.storage = initial
+    }
+
+    public func previous(forContentType id: String) -> HandlerApp? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage[id]
+    }
+
+    public func record(_ app: HandlerApp, forContentType id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage[id] = app
+    }
+
+    public func clear(forContentType id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.removeValue(forKey: id)
+    }
+
+    public func snapshot() -> [String: HandlerApp] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+}
+
+/// Summary of a completed `DefaultHandlerModel.setAll()` batch operation.
+public struct BatchSetSummary: Sendable, Equatable {
+    public let succeededCount: Int
+    public let incompleteNames: [String]
+    public let stoppedAtName: String?
+
+    public var incompleteCount: Int {
+        incompleteNames.count
+    }
+
+    public init(
+        succeededCount: Int,
+        incompleteNames: [String],
+        stoppedAtName: String? = nil
+    ) {
+        self.succeededCount = succeededCount
+        self.incompleteNames = incompleteNames
+        self.stoppedAtName = stoppedAtName
+    }
+
+    /// Concise Chinese one-line summary rendered at the bottom of the Settings summary card.
+    public var formattedDescription: String {
+        var result = "本次已设置 \(succeededCount) 项，\(incompleteCount) 项未完成"
+        if !incompleteNames.isEmpty {
+            let preview: String
+            if incompleteNames.count > 4 {
+                preview = incompleteNames.prefix(4).joined(separator: "、") + "…"
+            } else {
+                preview = incompleteNames.joined(separator: "、")
+            }
+            result += "（\(preview)）"
+        }
+        if let stoppedAtName, !stoppedAtName.isEmpty {
+            result += "，已在 “\(stoppedAtName)” 处停止"
+        }
+        return result
+    }
+}
+
+/// Abstraction over macOS LaunchServices default-handler lookup, assignment, and restoration.
 public protocol DefaultHandlerService: Sendable {
     func currentHandlers(forContentTypes ids: [String]) async -> [String: HandlerApp]
     func setDefault(forContentType id: String) async throws
+    func restore(forContentType id: String, to app: HandlerApp) async throws
+    func hasOtherDeclaredHandlers(forContentTypes ids: [String], ownBundleIdentifier: String) async -> [String: Bool]
+}
+
+public extension DefaultHandlerService {
+    func restore(forContentType id: String, to app: HandlerApp) async throws {
+        throw DefaultHandlerSetFailure.failed("当前服务不支持恢复默认程序")
+    }
+
+    func hasOtherDeclaredHandlers(forContentTypes ids: [String], ownBundleIdentifier: String) async -> [String: Bool] {
+        [:]
+    }
 }

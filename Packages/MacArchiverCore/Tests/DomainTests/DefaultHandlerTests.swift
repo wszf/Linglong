@@ -7,7 +7,10 @@ import Testing
 private actor FakeDefaultHandlerService: DefaultHandlerService {
     var handlers: [String: HandlerApp]
     var resultsByUTI: [String: Result<Void, any Error>] = [:]
+    var restoreResultsByUTI: [String: Result<Void, any Error>] = [:]
+    var otherHandlersByUTI: [String: Bool] = [:]
     var setDefaultCalls: [String] = []
+    var restoreCalls: [(uti: String, app: HandlerApp)] = []
     var currentHandlersCallCount: Int = 0
 
     /// Optional stale-once simulation: on the first `currentHandlers` query after a UTI is set,
@@ -25,6 +28,7 @@ private actor FakeDefaultHandlerService: DefaultHandlerService {
 
     init(
         handlers: [String: HandlerApp] = [:],
+        otherHandlersByUTI: [String: Bool] = [:],
         ownApp: HandlerApp = HandlerApp(
             bundleIdentifier: "com.wszf.Linglong",
             displayName: "玲珑",
@@ -32,11 +36,20 @@ private actor FakeDefaultHandlerService: DefaultHandlerService {
         )
     ) {
         self.handlers = handlers
+        self.otherHandlersByUTI = otherHandlersByUTI
         self.ownApp = ownApp
     }
 
     func setResult(_ result: Result<Void, any Error>, forUTI uti: String) {
         resultsByUTI[uti] = result
+    }
+
+    func setRestoreResult(_ result: Result<Void, any Error>, forUTI uti: String) {
+        restoreResultsByUTI[uti] = result
+    }
+
+    func setOtherHandlers(_ map: [String: Bool]) {
+        otherHandlersByUTI = map
     }
 
     func setStaleQueryCount(_ count: Int) {
@@ -102,20 +115,53 @@ private actor FakeDefaultHandlerService: DefaultHandlerService {
         if let planned = resultsByUTI[id] {
             switch planned {
             case .success:
-                applyOwnHandler(for: id)
+                applyHandler(ownApp, for: id)
             case .failure(let error):
                 throw error
             }
         } else {
-            applyOwnHandler(for: id)
+            applyHandler(ownApp, for: id)
         }
     }
 
-    private func applyOwnHandler(for uti: String) {
-        if staleQueryCountRemaining > 0 {
-            stagedHandlersAfterStale[uti] = ownApp
+    func restore(forContentType id: String, to app: HandlerApp) async throws {
+        restoreCalls.append((uti: id, app: app))
+        if gatedUTIs.contains(id) {
+            enteredGates.insert(id)
+            if let waiter = gateEnteredWaiters.removeValue(forKey: id) {
+                waiter.resume()
+            }
+            await withCheckedContinuation { cont in
+                gateReleaseWaiters[id] = cont
+            }
+        }
+        if let planned = restoreResultsByUTI[id] {
+            switch planned {
+            case .success:
+                applyHandler(app, for: id)
+            case .failure(let error):
+                throw error
+            }
         } else {
-            handlers[uti] = ownApp
+            applyHandler(app, for: id)
+        }
+    }
+
+    func hasOtherDeclaredHandlers(forContentTypes ids: [String], ownBundleIdentifier: String) async -> [String: Bool] {
+        var result: [String: Bool] = [:]
+        for id in ids {
+            if let hasOther = otherHandlersByUTI[id] {
+                result[id] = hasOther
+            }
+        }
+        return result
+    }
+
+    private func applyHandler(_ app: HandlerApp, for uti: String) {
+        if staleQueryCountRemaining > 0 {
+            stagedHandlersAfterStale[uti] = app
+        } else {
+            handlers[uti] = app
         }
     }
 
@@ -804,5 +850,333 @@ struct DefaultHandlerTests {
         await model.setDefault(groupID: "com.rarlab.rar-archive")
         await model.setAll()
         #expect(await service.setDefaultCalls.isEmpty)
+    }
+
+    // MARK: PreviousHandlerStore, Restore & Built-in Fallbacks
+
+    @Test("DefaultHandlerModel records first non-Linglong previous handler only, ignores nil/Linglong/failures")
+    @MainActor
+    func modelRecordsPreviousHandlerOnceAndSkipsLinglongOrNil() async {
+        let store = InMemoryPreviousHandlerStore()
+        let service = FakeDefaultHandlerService(handlers: [
+            "public.zip-archive": archiveUtilityApp,
+            "com.pkware.zip-archive": betterZipApp,
+            "com.rarlab.rar-archive": linglongApp,
+            // org.7-zip.7-zip-archive intentionally nil
+        ])
+        await service.setResult(
+            .failure(NSError(domain: NSOSStatusErrorDomain, code: -54, userInfo: nil)),
+            forUTI: "com.apple.disk-image-udif"
+        )
+        await service.updateHandler(diskImageMounterApp, forUTI: "com.apple.disk-image-udif")
+
+        let model = DefaultHandlerModel(
+            groups: sampleGroups(),
+            service: service,
+            previousStore: store,
+            ownBundleIdentifier: ownBundleID,
+            compensationDelayNanoseconds: 0
+        )
+        await model.refresh()
+
+        // 1. Multi-UTI group with two different previous apps records both
+        await model.setDefault(groupID: "public.zip-archive")
+        #expect(store.previous(forContentType: "public.zip-archive") == archiveUtilityApp)
+        #expect(store.previous(forContentType: "com.pkware.zip-archive") == betterZipApp)
+        #expect(model.rows[0].status == .linglong)
+        #expect(model.rows[0].restoreTargets == [
+            "public.zip-archive": archiveUtilityApp,
+            "com.pkware.zip-archive": betterZipApp,
+        ])
+        #expect(model.rows[0].distinctRestoreApps == [archiveUtilityApp, betterZipApp])
+
+        // 2. If another app later takes over externally and we set Linglong again, first record is preserved
+        await service.updateHandler(betterZipApp, forUTI: "public.zip-archive")
+        await model.refresh()
+        // While not Linglong, restoreTargets must be empty
+        #expect(model.rows[0].status == .mixed)
+        #expect(model.rows[0].restoreTargets.isEmpty)
+
+        await model.setDefault(groupID: "public.zip-archive")
+        #expect(store.previous(forContentType: "public.zip-archive") == archiveUtilityApp)
+
+        // 3. Already-Linglong row is never recorded as its own previous handler
+        await model.setDefault(groupID: "com.rarlab.rar-archive")
+        #expect(store.previous(forContentType: "com.rarlab.rar-archive") == nil)
+
+        // 4. Nil previous handler does not record anything
+        await model.setDefault(groupID: "org.7-zip.7-zip-archive")
+        #expect(store.previous(forContentType: "org.7-zip.7-zip-archive") == nil)
+        #expect(model.rows[2].restoreTargets.isEmpty)
+
+        // 5. Failed setDefault does not pollute previousStore
+        await model.setDefault(groupID: "com.apple.disk-image-udif")
+        #expect(store.previous(forContentType: "com.apple.disk-image-udif") == nil)
+    }
+
+    @Test("DefaultHandlerModel built-in DMG/ISO fallbacks only appear when current handler is Linglong and yield to store")
+    @MainActor
+    func modelBuiltInDiskImageFallbacks() async {
+        let isoGroup = ArchiveTypeGroup(
+            id: "public.iso-image",
+            name: "ISO Disk Image",
+            displayName: "ISO 光盘映像",
+            category: .diskImageAndPackage,
+            contentTypeIdentifiers: ["public.iso-image"]
+        )
+        let dmgGroup = sampleGroups()[3]
+        let store = InMemoryPreviousHandlerStore()
+        let service = FakeDefaultHandlerService(handlers: [
+            "com.apple.disk-image-udif": diskImageMounterApp,
+            "public.iso-image": linglongApp,
+        ])
+        let model = DefaultHandlerModel(
+            groups: [dmgGroup, isoGroup],
+            service: service,
+            previousStore: store,
+            ownBundleIdentifier: ownBundleID,
+            compensationDelayNanoseconds: 0
+        )
+        await model.refresh()
+
+        // DMG is currently DiskImageMounter (not Linglong) -> restoreTargets must be empty
+        #expect(model.rows[0].status == .other(diskImageMounterApp))
+        #expect(model.rows[0].restoreTargets.isEmpty)
+
+        // ISO is currently Linglong with no store record -> built-in DiskImageMounter fallback applies
+        #expect(model.rows[1].status == .linglong)
+        #expect(model.rows[1].restoreTargets["public.iso-image"] == diskImageMounterApp)
+
+        // When store has a custom previous handler for DMG, store takes priority over built-in fallback
+        store.record(betterZipApp, forContentType: "com.apple.disk-image-udif")
+        await service.updateHandler(linglongApp, forUTI: "com.apple.disk-image-udif")
+        await model.refresh()
+        #expect(model.rows[0].status == .linglong)
+        #expect(model.rows[0].restoreTargets["com.apple.disk-image-udif"] == betterZipApp)
+
+        // When DMG changes away from Linglong, restoreTargets disappears even if store still holds a record
+        await service.updateHandler(diskImageMounterApp, forUTI: "com.apple.disk-image-udif")
+        await model.refresh()
+        #expect(model.rows[0].restoreTargets.isEmpty)
+    }
+
+    @Test("DefaultHandlerModel restoreDefault handles success, cancellation, failure, and preserves phase on refresh")
+    @MainActor
+    func modelRestoreDefaultLifecycle() async {
+        let store = InMemoryPreviousHandlerStore(initial: [
+            "public.zip-archive": archiveUtilityApp,
+            "com.pkware.zip-archive": archiveUtilityApp,
+            "com.rarlab.rar-archive": betterZipApp,
+            "org.7-zip.7-zip-archive": betterZipApp,
+        ])
+        let service = FakeDefaultHandlerService(handlers: [
+            "public.zip-archive": linglongApp,
+            "com.pkware.zip-archive": linglongApp,
+            "com.rarlab.rar-archive": linglongApp,
+            "org.7-zip.7-zip-archive": linglongApp,
+            "com.apple.disk-image-udif": linglongApp,
+        ])
+        let model = DefaultHandlerModel(
+            groups: sampleGroups(),
+            service: service,
+            previousStore: store,
+            ownBundleIdentifier: ownBundleID,
+            compensationDelayNanoseconds: 0
+        )
+        await model.refresh()
+
+        // 1. Success on multi-UTI group clears store and updates status
+        await model.restoreDefault(groupID: "public.zip-archive")
+        #expect(model.rows[0].status == .other(archiveUtilityApp))
+        #expect(model.rows[0].phase == .idle)
+        #expect(model.rows[0].restoreTargets.isEmpty)
+        #expect(store.previous(forContentType: "public.zip-archive") == nil)
+        #expect(store.previous(forContentType: "com.pkware.zip-archive") == nil)
+
+        // 2. User cancellation stops immediately and preserves .cancelled phase despite end-of-restore refresh
+        await service.setRestoreResult(
+            .failure(NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError, userInfo: nil)),
+            forUTI: "com.rarlab.rar-archive"
+        )
+        await model.restoreDefault(groupID: "com.rarlab.rar-archive")
+        #expect(model.rows[1].status == .linglong)
+        #expect(model.rows[1].phase == .cancelled)
+        #expect(store.previous(forContentType: "com.rarlab.rar-archive") == betterZipApp)
+
+        // 3. Failure (e.g. missing original app) sets .failed phase and preserves it across refresh
+        await service.setRestoreResult(
+            .failure(DefaultHandlerSetFailure.failed("找不到原来的程序")),
+            forUTI: "org.7-zip.7-zip-archive"
+        )
+        await model.restoreDefault(groupID: "org.7-zip.7-zip-archive")
+        #expect(model.rows[2].status == .linglong)
+        #expect(model.rows[2].phase == .failed("找不到原来的程序"))
+        await model.refresh()
+        #expect(model.rows[2].phase == .failed("找不到原来的程序"))
+
+        // 4. Built-in DMG fallback restores to DiskImageMounter without needing store entry
+        await model.restoreDefault(groupID: "com.apple.disk-image-udif")
+        #expect(model.rows[3].status == .other(diskImageMounterApp))
+        #expect(model.rows[3].phase == .idle)
+        #expect(model.rows[3].restoreTargets.isEmpty)
+        let restoreCalls = await service.restoreCalls
+        #expect(restoreCalls.contains(where: { $0.uti == "com.apple.disk-image-udif" && $0.app == diskImageMounterApp }))
+    }
+
+    @Test("DefaultHandlerModel restoreDefault shares isBusy guard with setDefault and setAll")
+    @MainActor
+    func modelRestoreReentrancyGuard() async {
+        let store = InMemoryPreviousHandlerStore(initial: [
+            "com.rarlab.rar-archive": betterZipApp,
+        ])
+        let service = FakeDefaultHandlerService(handlers: [
+            "com.rarlab.rar-archive": linglongApp,
+            "org.7-zip.7-zip-archive": betterZipApp,
+        ])
+        await service.armGate(forUTI: "com.rarlab.rar-archive")
+
+        let model = DefaultHandlerModel(
+            groups: [sampleGroups()[1], sampleGroups()[2]],
+            service: service,
+            previousStore: store,
+            ownBundleIdentifier: ownBundleID,
+            compensationDelayNanoseconds: 0
+        )
+        await model.refresh()
+
+        let restoreTask = Task { @MainActor in
+            await model.restoreDefault(groupID: "com.rarlab.rar-archive")
+        }
+        await service.waitUntilGateEntered(forUTI: "com.rarlab.rar-archive")
+        #expect(model.isBusy)
+        #expect(model.rows[0].phase == .working)
+
+        // Re-entrant setDefault, setAll, and restoreDefault must all be ignored while busy
+        await model.setDefault(groupID: "org.7-zip.7-zip-archive")
+        await model.setAll()
+        await model.restoreDefault(groupID: "com.rarlab.rar-archive")
+        #expect(await service.setDefaultCalls.isEmpty)
+        #expect(await service.restoreCalls.count == 1)
+
+        await service.releaseGate(forUTI: "com.rarlab.rar-archive")
+        await restoreTask.value
+
+        #expect(!model.isBusy)
+        #expect(model.rows[0].status == .other(betterZipApp))
+    }
+
+    @Test("DefaultHandlerModel identifies sole system handler rows when Linglong is the only registered app")
+    @MainActor
+    func modelSoleSystemHandlerDetection() async {
+        let wimGroup = ArchiveTypeGroup(
+            id: "com.microsoft.wim-archive",
+            name: "Windows Imaging Archive",
+            displayName: "WIM 磁盘映像",
+            category: .diskImageAndPackage,
+            contentTypeIdentifiers: ["com.microsoft.wim-archive"]
+        )
+        let rarGroup = sampleGroups()[1]
+        let store = InMemoryPreviousHandlerStore(initial: [
+            "com.rarlab.rar-archive": betterZipApp,
+        ])
+        let service = FakeDefaultHandlerService(
+            handlers: [
+                "com.microsoft.wim-archive": linglongApp,
+                "com.rarlab.rar-archive": linglongApp,
+            ],
+            otherHandlersByUTI: [
+                "com.microsoft.wim-archive": false,
+                "com.rarlab.rar-archive": true,
+            ]
+        )
+        let model = DefaultHandlerModel(
+            groups: [wimGroup, rarGroup],
+            service: service,
+            previousStore: store,
+            ownBundleIdentifier: ownBundleID,
+            compensationDelayNanoseconds: 0
+        )
+        await model.refresh()
+
+        #expect(model.rows[0].isSoleSystemHandler)
+        #expect(!model.rows[1].isSoleSystemHandler)
+    }
+
+    @Test("DefaultHandlerModel records accurate BatchSetSummary for full success, >4 failures, and cancellation")
+    @MainActor
+    func modelBatchSetSummary() async {
+        let sixGroups: [ArchiveTypeGroup] = [
+            ArchiveTypeGroup(id: "uti.a", name: "A", displayName: "格式A", category: .commonArchive, contentTypeIdentifiers: ["uti.a"]),
+            ArchiveTypeGroup(id: "uti.b", name: "B", displayName: "格式B", category: .commonArchive, contentTypeIdentifiers: ["uti.b"]),
+            ArchiveTypeGroup(id: "uti.c", name: "C", displayName: "格式C", category: .commonArchive, contentTypeIdentifiers: ["uti.c"]),
+            ArchiveTypeGroup(id: "uti.d", name: "D", displayName: "格式D", category: .commonArchive, contentTypeIdentifiers: ["uti.d"]),
+            ArchiveTypeGroup(id: "uti.e", name: "E", displayName: "格式E", category: .commonArchive, contentTypeIdentifiers: ["uti.e"]),
+            ArchiveTypeGroup(id: "uti.f", name: "F", displayName: "格式F", category: .commonArchive, contentTypeIdentifiers: ["uti.f"]),
+        ]
+
+        // 1. 1 succeeds, 5 fail -> caps incomplete list at 4 with ellipsis
+        let serviceFail = FakeDefaultHandlerService(handlers: [
+            "uti.a": betterZipApp, "uti.b": betterZipApp, "uti.c": betterZipApp,
+            "uti.d": betterZipApp, "uti.e": betterZipApp, "uti.f": betterZipApp,
+        ])
+        for uti in ["uti.b", "uti.c", "uti.d", "uti.e", "uti.f"] {
+            await serviceFail.setResult(.failure(NSError(domain: NSOSStatusErrorDomain, code: -54, userInfo: nil)), forUTI: uti)
+        }
+        let modelFail = DefaultHandlerModel(
+            groups: sixGroups,
+            service: serviceFail,
+            ownBundleIdentifier: ownBundleID,
+            compensationDelayNanoseconds: 0
+        )
+        await modelFail.refresh()
+        await modelFail.setAll()
+        #expect(modelFail.lastBatchSummary == BatchSetSummary(
+            succeededCount: 1,
+            incompleteNames: ["格式B", "格式C", "格式D", "格式E", "格式F"],
+            stoppedAtName: nil
+        ))
+        #expect(modelFail.lastBatchSummary?.formattedDescription == "本次已设置 1 项，5 项未完成（格式B、格式C、格式D、格式E…）")
+
+        // 2. Cancelled on second item -> stops and reports stoppedAtName
+        let serviceCancel = FakeDefaultHandlerService(handlers: [
+            "uti.a": betterZipApp, "uti.b": betterZipApp, "uti.c": betterZipApp,
+        ])
+        await serviceCancel.setResult(
+            .failure(NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError, userInfo: nil)),
+            forUTI: "uti.b"
+        )
+        let modelCancel = DefaultHandlerModel(
+            groups: Array(sixGroups.prefix(3)),
+            service: serviceCancel,
+            ownBundleIdentifier: ownBundleID,
+            compensationDelayNanoseconds: 0
+        )
+        await modelCancel.refresh()
+        await modelCancel.setAll()
+        #expect(modelCancel.lastBatchSummary == BatchSetSummary(
+            succeededCount: 1,
+            incompleteNames: ["格式B", "格式C"],
+            stoppedAtName: "格式B"
+        ))
+        #expect(modelCancel.lastBatchSummary?.formattedDescription == "本次已设置 1 项，2 项未完成（格式B、格式C），已在 “格式B” 处停止")
+
+        // 3. All succeed -> 0 incomplete
+        let serviceOK = FakeDefaultHandlerService(handlers: [
+            "uti.a": betterZipApp, "uti.b": betterZipApp,
+        ])
+        let modelOK = DefaultHandlerModel(
+            groups: Array(sixGroups.prefix(2)),
+            service: serviceOK,
+            ownBundleIdentifier: ownBundleID,
+            compensationDelayNanoseconds: 0
+        )
+        await modelOK.refresh()
+        await modelOK.setAll()
+        #expect(modelOK.lastBatchSummary == BatchSetSummary(
+            succeededCount: 2,
+            incompleteNames: [],
+            stoppedAtName: nil
+        ))
+        #expect(modelOK.lastBatchSummary?.formattedDescription == "本次已设置 2 项，0 项未完成")
     }
 }
