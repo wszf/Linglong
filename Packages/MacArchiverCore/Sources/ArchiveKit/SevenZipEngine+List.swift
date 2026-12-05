@@ -10,7 +10,7 @@ extension SevenZipEngine {
             throw ArchiveError.missingVolume(primaryMissing)
         }
         if !resolution.missingVolumeHints.isEmpty {
-            var detail = "缺少分卷：\(resolution.missingVolumeHints.joined(separator: "、"))"
+            var detail = "缺少 \(resolution.missingVolumeHints.joined(separator: "、"))"
             if let accessWarning = resolution.directoryAccessWarning {
                 detail += "（\(accessWarning)）"
             }

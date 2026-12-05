@@ -37,7 +37,7 @@ public enum ArchiveError: Error, LocalizedError, Sendable, Equatable {
         case .corruptedArchive(let detail):
             return "压缩包损坏或格式无效：\(detail)"
         case .missingVolume(let detail):
-            return "分卷压缩包不完整（缺少分卷）：\(detail)"
+            return "分卷压缩包不完整：\(detail)"
         case .unsupportedMethod(let detail):
             return "不支持的压缩算法：\(detail)"
         case .unsafePath(let path, let reason):

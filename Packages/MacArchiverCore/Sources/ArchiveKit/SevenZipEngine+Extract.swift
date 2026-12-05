@@ -379,7 +379,7 @@ extension SevenZipEngine {
         if isMultiVolume {
             let lower = (stderr + "\n" + stdout).lowercased()
             if lower.contains("unexpected end") || lower.contains("unavailable data") {
-                throw ArchiveError.missingVolume("分卷不完整，缺少后续分卷或数据不可用")
+                throw ArchiveError.missingVolume("缺少后续分卷或数据不可用")
             }
         }
 
