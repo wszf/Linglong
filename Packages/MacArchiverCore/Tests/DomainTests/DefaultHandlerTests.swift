@@ -193,6 +193,23 @@ private func loadAppInfoPlist() throws -> [String: Any] {
     return try #require(raw as? [String: Any])
 }
 
+@MainActor
+private func waitUntil(
+    timeout: Duration = .seconds(5),
+    pollInterval: Duration = .milliseconds(10),
+    condition: () -> Bool
+) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now + timeout
+    while !condition() {
+        if clock.now >= deadline || Task.isCancelled {
+            return false
+        }
+        try? await Task.sleep(for: pollInterval)
+    }
+    return true
+}
+
 // MARK: - Tests
 
 @Suite("Default Handler Domain Tests")
@@ -828,7 +845,9 @@ struct DefaultHandlerTests {
         #expect(model.rows[0].status == .other(betterZipApp))
 
         // Wait for compensation refresh to settle
-        try? await Task.sleep(nanoseconds: 120_000_000)
+        _ = await waitUntil(timeout: .seconds(5), pollInterval: .milliseconds(10)) {
+            model.rows[0].status == .linglong
+        }
         #expect(model.rows[0].status == .linglong)
     }
 
