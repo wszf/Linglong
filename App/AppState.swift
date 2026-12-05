@@ -46,13 +46,16 @@ final class AppState {
         let updateController = UpdateController(settings: settings)
         self.updateController = updateController
         let infoDict = Bundle.main.infoDictionary ?? [:]
+        let ownBundleID = Bundle.main.bundleIdentifier ?? "com.wszf.Linglong"
         self.defaultHandlerModel = DefaultHandlerModel(
             groups: DocumentTypeCatalog.groups(infoDictionary: infoDict),
             service: SystemDefaultHandlerService(
                 ownBundleURL: Bundle.main.bundleURL,
-                infoDictionary: infoDict
+                infoDictionary: infoDict,
+                bundleIdentifier: ownBundleID
             ),
-            ownBundleIdentifier: Bundle.main.bundleIdentifier ?? "com.wszf.Linglong",
+            previousStore: UserDefaultsPreviousHandlerStore(),
+            ownBundleIdentifier: ownBundleID,
             installLocationWarning: SystemDefaultHandlerService.installLocationWarning(for: Bundle.main.bundleURL)
         )
         self.quickExtractController = QuickExtractController(

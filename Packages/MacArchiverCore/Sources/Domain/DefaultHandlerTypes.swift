@@ -628,10 +628,6 @@ public protocol DefaultHandlerService: Sendable {
 }
 
 public extension DefaultHandlerService {
-    func restore(forContentType id: String, to app: HandlerApp) async throws {
-        throw DefaultHandlerSetFailure.failed("当前服务不支持恢复默认程序")
-    }
-
     func hasOtherDeclaredHandlers(forContentTypes ids: [String], ownBundleIdentifier: String) async -> [String: Bool] {
         [:]
     }

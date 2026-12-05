@@ -33,6 +33,7 @@ struct SettingsView: View {
     let defaultHandlerModel: DefaultHandlerModel
     let autoRefreshDefaultHandlersOnAppear: Bool
     let ownBundleIdentifier: String
+    let windowHeight: CGFloat
     var onWindowAvailable: ((NSWindow) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
@@ -48,6 +49,7 @@ struct SettingsView: View {
         initialSection: SectionTab = .extraction,
         autoRefreshDefaultHandlersOnAppear: Bool = true,
         ownBundleIdentifier: String = Bundle.main.bundleIdentifier ?? "com.wszf.Linglong",
+        windowHeight: CGFloat = 520,
         onWindowAvailable: ((NSWindow) -> Void)? = nil
     ) {
         self.settings = settings
@@ -56,6 +58,7 @@ struct SettingsView: View {
         self.defaultHandlerModel = defaultHandlerModel
         self.autoRefreshDefaultHandlersOnAppear = autoRefreshDefaultHandlersOnAppear
         self.ownBundleIdentifier = ownBundleIdentifier
+        self.windowHeight = windowHeight
         self.onWindowAvailable = onWindowAvailable
         self._selectedSection = State(initialValue: initialSection)
     }
@@ -108,7 +111,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.windowBackground)
         }
-        .frame(width: 720, height: 520)
+        .frame(width: 720, height: windowHeight)
         .background(palette.windowBackground)
         .foregroundStyle(palette.textPrimary)
         .tint(palette.copper)
@@ -219,20 +222,24 @@ struct SettingsView: View {
                         title: "常用压缩格式",
                         countBadge: "\(defaultHandlerModel.commonLinglongCount) / \(defaultHandlerModel.commonTotalCount)",
                         rows: defaultHandlerModel.commonArchiveRows,
+                        isWarningStyle: false,
+                        innerNotice: nil,
                         footnote: nil
                     )
 
                     if !defaultHandlerModel.diskImageAndPackageRows.isEmpty {
                         defaultAppsSectionCard(
-                            title: "磁盘映像与安装包（建议保持系统默认）",
+                            title: "系统类型（建议保持系统默认）",
                             countBadge: nil,
                             rows: defaultHandlerModel.diskImageAndPackageRows,
-                            footnote: "包含 .dmg、.iso、.apk、.ipa、.jar 等磁盘映像与安装包。上方「全部设为玲珑」不会改动这些类型；如需用玲珑查看或解包，可在对应行单独设置。"
+                            isWarningStyle: true,
+                            innerNotice: "这些类型由系统或专用 App 处理。改为玲珑后，双击会直接解压而不是挂载或安装。",
+                            footnote: "上方「全部设为玲珑」不会改动这些类型；如已修改，可随时在对应行一键恢复。"
                         )
                     }
 
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("部分系统版本在更改默认程序时可能弹出确认。操作不会自动撤销；如需恢复其他应用，请在 Finder 中选中文件 →「显示简介」→「打开方式」切换。")
+                        Text("部分系统版本在更改默认程序时可能弹出确认。由玲珑修改过的格式可直接在上方一键恢复；如需改用其他应用，也可在 Finder 中选中文件 →「显示简介」→「打开方式」切换。")
                         Text(".tar.gz、.tar.bz2、.tar.xz 等双后缀文件在 macOS 中按最后后缀归属外层压缩类型，设置「GZIP」「BZIP2」「XZ」即可分别覆盖。")
                     }
                     .font(.system(size: 11))
@@ -249,42 +256,54 @@ struct SettingsView: View {
     }
 
     private var defaultAppsSummaryCard: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("已有 \(defaultHandlerModel.commonLinglongCount) / \(defaultHandlerModel.commonTotalCount) 种常用格式默认由玲珑打开")
-                    .font(.system(size: 13.5, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
-                    .monospacedDigit()
-                Text("全部已声明格式：\(defaultHandlerModel.linglongCount) / \(defaultHandlerModel.totalCount)（仅批量作用于常用压缩格式）")
-                    .font(.system(size: 11))
-                    .foregroundStyle(palette.textSecondary)
-                    .monospacedDigit()
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("已有 \(defaultHandlerModel.commonLinglongCount) / \(defaultHandlerModel.commonTotalCount) 种常用格式默认由玲珑打开")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(palette.textPrimary)
+                        .monospacedDigit()
+                    Text("全部已声明格式：\(defaultHandlerModel.linglongCount) / \(defaultHandlerModel.totalCount)（仅批量作用于常用压缩格式）")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textSecondary)
+                        .monospacedDigit()
+                }
+                Spacer(minLength: 8)
+                if defaultHandlerModel.isBatchRunning {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Button("停止") {
+                            defaultHandlerModel.stopBatch()
+                        }
+                        .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
+                        .disabled(defaultHandlerModel.isStoppingBatch)
+                        .accessibilityLabel("停止批量设为玲珑")
+                    }
+                } else {
+                    Button("全部设为玲珑") {
+                        Task { @MainActor in
+                            await defaultHandlerModel.setAll()
+                        }
+                    }
+                    .buttonStyle(LinglongButtonStyle(palette: palette, primary: true, compact: true))
+                    .disabled(
+                        defaultHandlerModel.isBusy
+                            || !defaultHandlerModel.canModifyDefaults
+                            || !defaultHandlerModel.hasPendingCommonArchives
+                    )
+                    .accessibilityLabel("将全部常用压缩格式设为玲珑打开")
+                }
             }
-            Spacer(minLength: 8)
-            if defaultHandlerModel.isBatchRunning {
-                HStack(spacing: 8) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Button("停止") {
-                        defaultHandlerModel.stopBatch()
-                    }
-                    .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
-                    .disabled(defaultHandlerModel.isStoppingBatch)
-                    .accessibilityLabel("停止批量设为玲珑")
-                }
-            } else {
-                Button("全部设为玲珑") {
-                    Task { @MainActor in
-                        await defaultHandlerModel.setAll()
-                    }
-                }
-                .buttonStyle(LinglongButtonStyle(palette: palette, primary: true, compact: true))
-                .disabled(
-                    defaultHandlerModel.isBusy
-                        || !defaultHandlerModel.canModifyDefaults
-                        || !defaultHandlerModel.hasPendingCommonArchives
-                )
-                .accessibilityLabel("将全部常用压缩格式设为玲珑打开")
+
+            if let summary = defaultHandlerModel.lastBatchSummary {
+                LinglongHairline(palette: palette)
+                Text(summary.formattedDescription)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(summary.incompleteCount == 0 ? palette.copper : palette.warningText)
+                    .monospacedDigit()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("批量设置结果：\(summary.formattedDescription)")
             }
         }
         .padding(.horizontal, 16)
@@ -300,13 +319,24 @@ struct SettingsView: View {
         title: String,
         countBadge: String?,
         rows: [DefaultHandlerModel.Row],
+        isWarningStyle: Bool,
+        innerNotice: String?,
         footnote: String?
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let borderColor = isWarningStyle
+            ? palette.warningText.opacity(palette.isDark ? 0.38 : 0.34)
+            : palette.hairline
+        let borderWidth: CGFloat = isWarningStyle ? 0.85 : 0.7
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 6) {
+                if isWarningStyle {
+                    LinglongIconView(kind: .warning, size: 15, color: palette.warningText)
+                }
                 Text(title)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(palette.textPrimary)
+                    .foregroundStyle(isWarningStyle ? palette.warningText : palette.textPrimary)
                 Spacer(minLength: 8)
                 if let countBadge {
                     Text(countBadge)
@@ -318,6 +348,20 @@ struct SettingsView: View {
             .padding(.horizontal, 4)
 
             VStack(spacing: 0) {
+                if let innerNotice {
+                    Text(innerNotice)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(palette.warningText)
+                        .lineSpacing(2.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 10)
+
+                    Rectangle()
+                        .fill(palette.warningText.opacity(palette.isDark ? 0.22 : 0.18))
+                        .frame(height: 0.65)
+                }
+
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     if index > 0 {
                         LinglongHairline(palette: palette)
@@ -327,10 +371,15 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 14)
             .font(.system(size: 13))
-            .background(palette.cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background {
+                cardShape.fill(palette.cardSurface)
+                if isWarningStyle {
+                    cardShape.fill(palette.warningWash.opacity(palette.isDark ? 0.36 : 0.32))
+                }
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(palette.hairline, lineWidth: 0.7)
+                cardShape
+                    .strokeBorder(borderColor, lineWidth: borderWidth)
             )
 
             if let footnote {
@@ -411,8 +460,19 @@ struct SettingsView: View {
                 CheckmarkShape()
                     .stroke(palette.copper, style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
                     .frame(width: 9, height: 7)
+                if row.isSoleSystemHandler {
+                    Text("（唯一支持）")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textSecondary)
+                        .lineLimit(1)
+                }
             }
-            .accessibilityLabel("当前默认程序：玲珑")
+            .help(row.isSoleSystemHandler ? "系统中只有玲珑声明了该类型" : "当前默认程序为玲珑")
+            .accessibilityLabel(
+                row.isSoleSystemHandler
+                    ? "当前默认程序：玲珑（系统中只有玲珑声明了该类型）"
+                    : "当前默认程序：玲珑"
+            )
 
         case .other(let app):
             HStack(spacing: 6) {
@@ -478,16 +538,49 @@ struct SettingsView: View {
             ProgressView()
                 .controlSize(.small)
                 .frame(width: 74, height: 28)
-                .accessibilityLabel("正在设置\(row.group.displayName)")
+                .accessibilityLabel("正在处理\(row.group.displayName)")
         } else if row.status == .linglong {
-            Button {
-            } label: {
-                Text("已设置")
-                    .frame(minWidth: 50)
+            let distinctApps = row.distinctRestoreApps
+            if let singleTarget = distinctApps.first, distinctApps.count == 1 {
+                let buttonTitle = "恢复为 \(singleTarget.displayName)"
+                Button {
+                    Task { @MainActor in
+                        await defaultHandlerModel.restoreDefault(groupID: row.id)
+                    }
+                } label: {
+                    Text(buttonTitle)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
+                .disabled(defaultHandlerModel.isBusy)
+                .help("将 \(row.group.displayName) 恢复为 \(singleTarget.displayName)")
+                .accessibilityLabel("将\(row.group.displayName)恢复为\(singleTarget.displayName)")
+            } else if distinctApps.count > 1 {
+                let breakdown = ArchiveExtensionResolver.restoreBreakdownText(for: row)
+                Button {
+                    Task { @MainActor in
+                        await defaultHandlerModel.restoreDefault(groupID: row.id)
+                    }
+                } label: {
+                    Text("恢复原默认程序")
+                        .lineLimit(1)
+                }
+                .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
+                .disabled(defaultHandlerModel.isBusy)
+                .help(breakdown)
+                .accessibilityLabel("恢复\(row.group.displayName)的原默认程序")
+                .accessibilityValue(breakdown.replacingOccurrences(of: "\n", with: "；"))
+            } else {
+                Button {
+                } label: {
+                    Text("已设置")
+                        .frame(minWidth: 50)
+                }
+                .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
+                .disabled(true)
+                .accessibilityLabel("\(row.group.displayName)已默认由玲珑打开")
             }
-            .buttonStyle(LinglongButtonStyle(palette: palette, compact: true))
-            .disabled(true)
-            .accessibilityLabel("\(row.group.displayName)已默认由玲珑打开")
         } else {
             let isRetry: Bool = {
                 if case .failed = row.phase { return true }
@@ -495,6 +588,9 @@ struct SettingsView: View {
             }()
             let buttonTitle = isRetry ? "重试" : "设为玲珑"
             Button {
+                if row.group.category == .diskImageAndPackage {
+                    guard confirmSystemTypeChange(for: row) else { return }
+                }
                 Task { @MainActor in
                     await defaultHandlerModel.setDefault(groupID: row.id)
                 }
@@ -508,11 +604,46 @@ struct SettingsView: View {
         }
     }
 
+    /// Presents a warning confirmation alert before taking over a system disk image or package type.
+    /// Defaults to "取消" so pressing Return never accidentally overrides system defaults.
+    private func confirmSystemTypeChange(for row: DefaultHandlerModel.Row) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "要把 “\(row.group.displayName)” 的默认程序改为玲珑吗？"
+        alert.informativeText = systemTypeConfirmationMessage(for: row)
+        alert.addButton(withTitle: "取消")
+        alert.addButton(withTitle: "改为玲珑")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    private func systemTypeConfirmationMessage(for row: DefaultHandlerModel.Row) -> String {
+        let isDiskImage = row.group.contentTypeIdentifiers.contains {
+            $0 == "com.apple.disk-image-udif" || $0 == "public.iso-image"
+        }
+        if isDiskImage {
+            if case .other(let app) = row.status,
+               app.bundleIdentifier != "com.apple.DiskImageMounter" {
+                return "双击将直接解压，而不是用 \(app.displayName) 打开或挂载。之后可在此处一键恢复。"
+            }
+            return "双击将直接解压，而不是用 DiskImageMounter 挂载。之后可在此处一键恢复。"
+        }
+        switch row.status {
+        case .other(let app):
+            return "双击将由玲珑解压，而不是当前的 \(app.displayName)。之后可在此处一键恢复。"
+        case .mixed:
+            return "双击将由玲珑解压，而不是当前的多个默认程序。之后可在此处一键恢复。"
+        case .none:
+            return "双击将由玲珑解压该类型文件。之后可在此处查看，或在 Finder 中更换其他默认程序。"
+        case .linglong:
+            return "双击将由玲珑解压该类型文件。之后可在此处一键恢复。"
+        }
+    }
+
     private func accessibilityStatusDescription(for row: DefaultHandlerModel.Row) -> String {
         let base: String
         switch row.status {
         case .linglong:
-            base = "当前默认程序为玲珑"
+            base = row.isSoleSystemHandler ? "当前默认程序为玲珑（系统中只有玲珑声明了该类型）" : "当前默认程序为玲珑"
         case .other(let app):
             base = "当前默认程序为\(app.displayName)"
         case .mixed:

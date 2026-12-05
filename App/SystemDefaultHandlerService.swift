@@ -2,16 +2,73 @@ import Foundation
 import AppKit
 import CoreServices
 import UniformTypeIdentifiers
+import OSLog
 import Domain
+
+/// `UserDefaults`-backed persistence for recording original default handlers before Linglong takes over.
+final class UserDefaultsPreviousHandlerStore: PreviousHandlerStore, @unchecked Sendable {
+    static let keyPrefix = "Linglong.defaultHandler.previous."
+
+    private struct StoredHandler: Codable {
+        let bundleIdentifier: String
+        let displayName: String
+        let path: String
+    }
+
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func previous(forContentType id: String) -> HandlerApp? {
+        let key = Self.keyPrefix + id
+        let data: Data?
+        if let jsonString = defaults.string(forKey: key) {
+            data = jsonString.data(using: .utf8)
+        } else {
+            data = defaults.data(forKey: key)
+        }
+        guard let data,
+              let decoded = try? JSONDecoder().decode(StoredHandler.self, from: data),
+              !decoded.path.isEmpty else {
+            return nil
+        }
+        return HandlerApp(
+            bundleIdentifier: decoded.bundleIdentifier,
+            displayName: decoded.displayName,
+            url: URL(fileURLWithPath: decoded.path)
+        )
+    }
+
+    func record(_ app: HandlerApp, forContentType id: String) {
+        let payload = StoredHandler(
+            bundleIdentifier: app.bundleIdentifier,
+            displayName: app.displayName,
+            path: app.url.path
+        )
+        guard let data = try? JSONEncoder().encode(payload),
+              let jsonString = String(data: data, encoding: .utf8) else {
+            return
+        }
+        defaults.set(jsonString, forKey: Self.keyPrefix + id)
+    }
+
+    func clear(forContentType id: String) {
+        defaults.removeObject(forKey: Self.keyPrefix + id)
+    }
+}
 
 /// Production macOS implementation of `DefaultHandlerService` backed by `NSWorkspace` and `UTType`.
 struct SystemDefaultHandlerService: DefaultHandlerService, Sendable {
     private let ownBundleURL: URL
     private let declaredImportedUTIs: Set<String>
+    private let logger: Logger
 
     init(
         ownBundleURL: URL = Bundle.main.bundleURL,
-        infoDictionary: [String: Any] = Bundle.main.infoDictionary ?? [:]
+        infoDictionary: [String: Any] = Bundle.main.infoDictionary ?? [:],
+        bundleIdentifier: String = Bundle.main.bundleIdentifier ?? "com.wszf.Linglong"
     ) {
         self.ownBundleURL = ownBundleURL
         let imported = (infoDictionary["UTImportedTypeDeclarations"] as? [[String: Any]]) ?? []
@@ -19,6 +76,8 @@ struct SystemDefaultHandlerService: DefaultHandlerService, Sendable {
         self.declaredImportedUTIs = Set(
             (imported + exported).compactMap { $0["UTTypeIdentifier"] as? String }
         )
+        let subsystem = bundleIdentifier.isEmpty ? "com.wszf.Linglong" : bundleIdentifier
+        self.logger = Logger(subsystem: subsystem, category: "defaultHandler")
     }
 
     /// Detects App Translocation or read-only volume execution (e.g., running directly from a mounted DMG).
@@ -73,14 +132,106 @@ struct SystemDefaultHandlerService: DefaultHandlerService, Sendable {
 
     func setDefault(forContentType id: String) async throws {
         guard let contentType = resolveWritableContentType(for: id) else {
+            logger.error("setDefault uti=\(id, privacy: .public) outcome=failed reason=unrecognized_uti")
             throw DefaultHandlerSetFailure.failed("系统无法识别该文件类型")
         }
 
         do {
             try await NSWorkspace.shared.setDefaultApplication(at: ownBundleURL, toOpen: contentType)
+            logger.info("setDefault uti=\(id, privacy: .public) outcome=success")
         } catch {
-            throw DefaultHandlerSetFailure.classify(error: error)
+            let nsError = error as NSError
+            let classified = DefaultHandlerSetFailure.classify(error: error)
+            switch classified {
+            case .userCancelled:
+                logger.info(
+                    "setDefault uti=\(id, privacy: .public) outcome=cancelled domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)"
+                )
+            case .failed(let message):
+                logger.error(
+                    "setDefault uti=\(id, privacy: .public) outcome=failed domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) reason=\(message, privacy: .public)"
+                )
+            }
+            throw classified
         }
+    }
+
+    func restore(forContentType id: String, to app: HandlerApp) async throws {
+        guard let contentType = resolveWritableContentType(for: id) else {
+            logger.error(
+                "restore uti=\(id, privacy: .public) target=\(app.bundleIdentifier, privacy: .public) outcome=failed reason=unrecognized_uti"
+            )
+            throw DefaultHandlerSetFailure.failed("系统无法识别该文件类型")
+        }
+
+        let resolvedAppURL: URL? = {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: app.url.path) {
+                return app.url
+            }
+            let trimmedID = app.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedID.isEmpty,
+               let located = NSWorkspace.shared.urlForApplication(withBundleIdentifier: trimmedID),
+               fm.fileExists(atPath: located.path) {
+                return located
+            }
+            return nil
+        }()
+
+        guard let targetURL = resolvedAppURL else {
+            logger.error(
+                "restore uti=\(id, privacy: .public) target=\(app.bundleIdentifier, privacy: .public) outcome=failed reason=app_not_found"
+            )
+            throw DefaultHandlerSetFailure.failed("找不到原来的程序")
+        }
+
+        do {
+            try await NSWorkspace.shared.setDefaultApplication(at: targetURL, toOpen: contentType)
+            logger.info(
+                "restore uti=\(id, privacy: .public) target=\(app.bundleIdentifier, privacy: .public) outcome=success"
+            )
+        } catch {
+            let nsError = error as NSError
+            let classified = DefaultHandlerSetFailure.classify(error: error)
+            switch classified {
+            case .userCancelled:
+                logger.info(
+                    "restore uti=\(id, privacy: .public) target=\(app.bundleIdentifier, privacy: .public) outcome=cancelled domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)"
+                )
+            case .failed(let message):
+                logger.error(
+                    "restore uti=\(id, privacy: .public) target=\(app.bundleIdentifier, privacy: .public) outcome=failed domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) reason=\(message, privacy: .public)"
+                )
+            }
+            throw classified
+        }
+    }
+
+    func hasOtherDeclaredHandlers(forContentTypes ids: [String], ownBundleIdentifier: String) async -> [String: Bool] {
+        let declaredUTIs = self.declaredImportedUTIs
+        let ownURL = self.ownBundleURL.standardizedFileURL
+        let trimmedOwnID = ownBundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return await Task.detached(priority: .userInitiated) {
+            var result: [String: Bool] = [:]
+            let workspace = NSWorkspace.shared
+
+            for id in ids {
+                guard let contentType = Self.resolveReadContentType(for: id, declaredUTIs: declaredUTIs) else {
+                    continue
+                }
+                let candidateURLs = workspace.urlsForApplications(toOpen: contentType)
+                let hasOther = candidateURLs.contains { url in
+                    let candidateBundleID = Bundle(url: url)?.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if !trimmedOwnID.isEmpty && !candidateBundleID.isEmpty {
+                        return candidateBundleID != trimmedOwnID
+                    }
+                    return url.standardizedFileURL != ownURL
+                }
+                result[id] = hasOther
+            }
+            return result
+        }.value
     }
 
     private static func resolveReadContentType(for id: String, declaredUTIs: Set<String>) -> UTType? {
@@ -187,6 +338,20 @@ enum ArchiveExtensionResolver {
                 appName = "无默认程序"
             }
             lines.append("\(label)：\(appName)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Formats a per-UTI restore target breakdown for multi-app restore button tooltips.
+    static func restoreBreakdownText(for row: DefaultHandlerModel.Row) -> String {
+        var lines: [String] = []
+        for uti in row.group.contentTypeIdentifiers {
+            guard let app = row.restoreTargets[uti] else { continue }
+            let exts = extensions(forUTI: uti, in: row.group)
+            let label = exts.isEmpty
+                ? uti
+                : exts.prefix(3).map { ".\($0)" }.joined(separator: ", ")
+            lines.append("\(label) → \(app.displayName)")
         }
         return lines.joined(separator: "\n")
     }
