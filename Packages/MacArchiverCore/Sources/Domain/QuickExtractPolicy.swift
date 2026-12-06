@@ -26,6 +26,30 @@ public enum OpenRoutingPolicy {
     }
 }
 
+/// Pure destination policy for Quick Extract ("Open-to-Extract").
+/// Always targets the archive's parent directory, ignoring the browser window's
+/// `defaultDestinationPreference` and `lastExtractDestinationPath`.
+/// When the archive's directory is unwritable, falls back only to `downloadsDirectoryURL`
+/// (or requests user prompt if Downloads is also unwritable).
+public enum QuickExtractDestinationPolicy {
+    public static func resolveDestination(
+        archiveURL: URL,
+        userDefaultPreference _: ExtractDestinationPreference = .archiveDirectory,
+        lastUsedDirectoryURL _: URL? = nil,
+        downloadsDirectoryURL: URL = ExtractDestinationResolver.defaultDownloadsDirectory(),
+        isWritableDirectory: (URL) -> Bool = ExtractDestinationResolver.defaultIsWritableDirectory
+    ) -> ResolvedExtractDestination {
+        ExtractDestinationResolver.resolve(
+            preference: .archiveDirectory,
+            archiveURL: archiveURL,
+            originDirectoryURL: nil,
+            lastUsedDirectoryURL: nil,
+            downloadsDirectoryURL: downloadsDirectoryURL,
+            isWritableDirectory: isWritableDirectory
+        )
+    }
+}
+
 /// Pure policy deciding whether the app may terminate automatically after completing a cold-start quick extract.
 public enum QuickExtractQuitPolicy {
     public static func shouldQuit(

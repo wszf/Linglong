@@ -8,6 +8,33 @@ public enum BatchExtractDestinationMode: Sendable, Equatable {
     case customDirectory(URL)
 }
 
+public struct UnwritableDestinationContext: Sendable, Equatable {
+    public let archiveURL: URL
+    public let sourceDirectoryURL: URL
+    public let fallbackDownloadsURL: URL
+    public let isDownloadsWritable: Bool
+
+    public init(
+        archiveURL: URL,
+        sourceDirectoryURL: URL,
+        fallbackDownloadsURL: URL,
+        isDownloadsWritable: Bool
+    ) {
+        self.archiveURL = archiveURL
+        self.sourceDirectoryURL = sourceDirectoryURL
+        self.fallbackDownloadsURL = fallbackDownloadsURL
+        self.isDownloadsWritable = isDownloadsWritable
+    }
+}
+
+public enum UnwritableDestinationDecision: Sendable, Equatable {
+    case useDownloads
+    case chooseDirectory(URL)
+    case cancel
+}
+
+public typealias UnwritableDestinationHandler = @Sendable (UnwritableDestinationContext) async -> UnwritableDestinationDecision
+
 public struct BatchExtractOptions: Sendable, Equatable {
     public let destinationMode: BatchExtractDestinationMode
     public let rootFolderPolicy: RootFolderPolicy
@@ -33,6 +60,24 @@ public struct BatchExtractOptions: Sendable, Equatable {
         self.fallbackEncoding = fallbackEncoding
         self.moveToTrashOnSuccess = moveToTrashOnSuccess
         self.fallbackDownloadsDirectory = fallbackDownloadsDirectory
+    }
+
+    /// Standard options for Quick Extract ("Open-to-Extract"): always targets the archive's parent
+    /// directory with smart single-root rules, auto-rename, and `name 2` collision naming.
+    public static func quickExtract(
+        fallbackEncoding: FilenameEncoding = .gb18030,
+        moveToTrashOnSuccess: Bool = false,
+        fallbackDownloadsDirectory: URL = ExtractDestinationResolver.defaultDownloadsDirectory()
+    ) -> BatchExtractOptions {
+        BatchExtractOptions(
+            destinationMode: .currentFolder,
+            rootFolderPolicy: .whenMultipleTopLevel,
+            overwritePolicy: .autoRename,
+            collisionNaming: .spaceIndex,
+            fallbackEncoding: fallbackEncoding,
+            moveToTrashOnSuccess: moveToTrashOnSuccess,
+            fallbackDownloadsDirectory: fallbackDownloadsDirectory
+        )
     }
 }
 
@@ -65,6 +110,7 @@ public struct BatchExtractItemOutcome: Sendable, Equatable {
     public let extractedRootURLs: [URL]
     public let trashNotice: String?
     public let didFallbackToDownloads: Bool
+    public let warnings: [String]
 
     public init(
         archiveURL: URL,
@@ -75,7 +121,8 @@ public struct BatchExtractItemOutcome: Sendable, Equatable {
         usedFallbackEncoding: Bool = false,
         extractedRootURLs: [URL] = [],
         trashNotice: String? = nil,
-        didFallbackToDownloads: Bool = false
+        didFallbackToDownloads: Bool = false,
+        warnings: [String] = []
     ) {
         self.archiveURL = archiveURL
         self.destinationURL = destinationURL
@@ -86,6 +133,7 @@ public struct BatchExtractItemOutcome: Sendable, Equatable {
         self.extractedRootURLs = extractedRootURLs
         self.trashNotice = trashNotice
         self.didFallbackToDownloads = didFallbackToDownloads
+        self.warnings = warnings
     }
 }
 
@@ -99,12 +147,18 @@ public struct BatchExtractSummary: Sendable, Equatable {
     public var allExtractedRootURLs: [URL] { outcomes.flatMap(\.extractedRootURLs) }
     public var notices: [String] {
         var list: [String] = []
+        if outcomes.contains(where: \.didFallbackToDownloads) {
+            list.append(outcomes.count > 1 ? "原目录不可写，部分项目已解压至「下载」" : "原目录不可写，已解压至「下载」")
+        }
         if anyUsedFallbackEncoding {
             list.append("部分文件名按默认编码解码")
         }
         for outcome in outcomes {
             if let notice = outcome.trashNotice {
                 list.append(notice)
+            }
+            for warning in outcome.warnings where !list.contains(warning) {
+                list.append(warning)
             }
         }
         return list
@@ -150,13 +204,14 @@ public struct BatchExtractCoordinator: Sendable {
     }
 
     /// Extracts a single deduplicated archive/volume set, returning an item outcome that distinguishes
-    /// cancellation (`wasCancelled`) from failure and exposes unwritable-source fallback metadata.
+    /// cancellation (`wasCancelled`) from failure and exposes unwritable-source fallback metadata and warnings.
     public func extractSingle(
         volumeSet: VolumeSetResolution,
         options: BatchExtractOptions,
         passwordProvider: @escaping PasswordProvider = { _ in nil },
         shouldRememberLastPassword: (@Sendable () async -> Bool)? = nil,
         onDestinationResolved: (@Sendable (ResolvedExtractDestination) -> Void)? = nil,
+        unwritableDestinationHandler: UnwritableDestinationHandler? = nil,
         onProgress: (@Sendable (ArchiveJobProgress) -> Void)? = nil
     ) async -> BatchExtractItemOutcome {
         let entryURL = volumeSet.entryVolumeURL
@@ -166,16 +221,68 @@ public struct BatchExtractCoordinator: Sendable {
         let didFallbackToDownloads: Bool
         switch options.destinationMode {
         case .currentFolder:
-            let resolved = ExtractDestinationResolver.resolve(
-                preference: .archiveDirectory,
+            let resolved = QuickExtractDestinationPolicy.resolveDestination(
                 archiveURL: entryURL,
-                originDirectoryURL: nil,
-                lastUsedDirectoryURL: nil,
                 downloadsDirectoryURL: options.fallbackDownloadsDirectory
             )
-            destinationDir = resolved.url
-            didFallbackToDownloads = resolved.didFallbackFromUnwritableSource
-            onDestinationResolved?(resolved)
+            if resolved.didFallbackFromUnwritableSource || resolved.requiresUserPrompt {
+                if let unwritableDestinationHandler {
+                    let ctx = UnwritableDestinationContext(
+                        archiveURL: entryURL,
+                        sourceDirectoryURL: entryURL.deletingLastPathComponent().standardizedFileURL,
+                        fallbackDownloadsURL: options.fallbackDownloadsDirectory,
+                        isDownloadsWritable: !resolved.requiresUserPrompt
+                    )
+                    let decision = await unwritableDestinationHandler(ctx)
+                    switch decision {
+                    case .useDownloads:
+                        if resolved.requiresUserPrompt {
+                            return BatchExtractItemOutcome(
+                                archiveURL: entryURL,
+                                destinationURL: nil,
+                                succeeded: false,
+                                errorMessage: "原压缩包所在目录及「下载」文件夹均不可写，请选择其他目标位置。"
+                            )
+                        }
+                        destinationDir = resolved.url
+                        didFallbackToDownloads = true
+                        onDestinationResolved?(resolved)
+                    case .chooseDirectory(let chosenURL):
+                        destinationDir = chosenURL
+                        didFallbackToDownloads = false
+                        onDestinationResolved?(
+                            ResolvedExtractDestination(
+                                url: chosenURL,
+                                requiresUserPrompt: false,
+                                didFallbackFromUnwritableSource: false
+                            )
+                        )
+                    case .cancel:
+                        return BatchExtractItemOutcome(
+                            archiveURL: entryURL,
+                            destinationURL: nil,
+                            succeeded: false,
+                            wasCancelled: true
+                        )
+                    }
+                } else {
+                    if resolved.requiresUserPrompt {
+                        return BatchExtractItemOutcome(
+                            archiveURL: entryURL,
+                            destinationURL: nil,
+                            succeeded: false,
+                            errorMessage: "原压缩包所在目录及「下载」文件夹均不可写，无法完成解压。"
+                        )
+                    }
+                    destinationDir = resolved.url
+                    didFallbackToDownloads = resolved.didFallbackFromUnwritableSource
+                    onDestinationResolved?(resolved)
+                }
+            } else {
+                destinationDir = resolved.url
+                didFallbackToDownloads = false
+                onDestinationResolved?(resolved)
+            }
         case .desktop(let desktopURL):
             destinationDir = desktopURL
             didFallbackToDownloads = false
@@ -255,7 +362,8 @@ public struct BatchExtractCoordinator: Sendable {
                 usedFallbackEncoding: listing.usedFallbackEncoding,
                 extractedRootURLs: extractOutcome.result.extractedRootURLs,
                 trashNotice: trashNotice,
-                didFallbackToDownloads: didFallbackToDownloads
+                didFallbackToDownloads: didFallbackToDownloads,
+                warnings: extractOutcome.result.warnings
             )
         } catch is CancellationError {
             return BatchExtractItemOutcome(
@@ -289,6 +397,7 @@ public struct BatchExtractCoordinator: Sendable {
         options: BatchExtractOptions,
         passwordProvider: @escaping PasswordProvider = { _ in nil },
         shouldRememberLastPassword: (@Sendable () async -> Bool)? = nil,
+        unwritableDestinationHandler: UnwritableDestinationHandler? = nil,
         onProgress: (@Sendable (BatchExtractProgress) -> Void)? = nil
     ) async -> BatchExtractSummary {
         let queue = Self.deduplicateArchiveURLs(urls)
@@ -309,6 +418,7 @@ public struct BatchExtractCoordinator: Sendable {
                 options: options,
                 passwordProvider: passwordProvider,
                 shouldRememberLastPassword: shouldRememberLastPassword,
+                unwritableDestinationHandler: unwritableDestinationHandler,
                 onProgress: { jobProgress in
                     onProgress?(BatchExtractProgress(
                         currentIndex: index + 1,

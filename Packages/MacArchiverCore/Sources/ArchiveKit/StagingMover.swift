@@ -43,7 +43,14 @@ public struct MoveOutcome: Sendable, Equatable {
     }
 }
 
-/// Verifies extracted contents inside private staging via `lstat` + `readlink` (never following symlinks),
+public enum UnsafeSymlinkAction: Sendable, Equatable {
+    /// Rejects the entire extraction by throwing `ArchiveError.unsafePath`.
+    case reject
+    /// Removes offending symlinks via `unlink(2)` and reports warnings while allowing extraction to succeed.
+    case removeAndWarn
+}
+
+/// Verifies extracted contents inside staging via `lstat` + `readlink` (never following symlinks),
 /// then safely moves items into the destination directory according to `OverwritePolicy`.
 public struct StagingMover: Sendable {
     /// Forces the cross-volume `copyItem` + metadata-restoration fallback path (primarily for deterministic D10 unit tests).
@@ -54,9 +61,48 @@ public struct StagingMover: Sendable {
     }
 
     /// Recursively walks `stagingRoot` with `lstat` / `readlink`, guaranteeing no symlink escapes `stagingRoot`.
+    /// Rejects any escaping symlink by throwing `ArchiveError.unsafePath`.
     public func verifyStagingTree(at stagingRoot: URL) throws {
+        _ = try verifyAndSanitizeStagingTree(at: stagingRoot, onUnsafeSymlink: .reject)
+    }
+
+    /// Recursively walks `stagingRoot` with `lstat` / `readlink` and full chained symlink resolution.
+    /// - Valid intra-root chained symlinks (such as macOS `.framework` `Versions/Current -> A` chains) are preserved.
+    /// - Special device files / FIFOs ALWAYS throw `ArchiveError.unsafePath`.
+    /// - Escaping or cyclic symlinks either throw (`.reject`) or are unlinked and returned as warnings (`.removeAndWarn`).
+    @discardableResult
+    public func verifyAndSanitizeStagingTree(
+        at stagingRoot: URL,
+        onUnsafeSymlink: UnsafeSymlinkAction
+    ) throws -> [String] {
         let canonicalRoot = stagingRoot.resolvingSymlinksInPath().standardizedFileURL
-        try walkAndVerify(directory: canonicalRoot, root: canonicalRoot, relativePrefix: "")
+        var unsafeSymlinks: [(url: URL, relativePath: String, reason: String)] = []
+
+        try walkAndInspect(
+            directory: canonicalRoot,
+            root: canonicalRoot,
+            relativePrefix: "",
+            unsafeSymlinks: &unsafeSymlinks
+        )
+
+        guard !unsafeSymlinks.isEmpty else {
+            return []
+        }
+
+        switch onUnsafeSymlink {
+        case .reject:
+            let first = unsafeSymlinks[0]
+            throw ArchiveError.unsafePath(path: first.relativePath, reason: first.reason)
+
+        case .removeAndWarn:
+            var warnings: [String] = []
+            warnings.reserveCapacity(unsafeSymlinks.count)
+            for item in unsafeSymlinks {
+                try unlinkSymlinkInPotentiallyReadOnlyParent(at: item.url, relativePath: item.relativePath)
+                warnings.append("已移除越出解压根目录的符号链接「\(item.relativePath)」：\(item.reason)")
+            }
+            return warnings
+        }
     }
 
     /// Locates an item extracted by 7zz inside `stagingRoot` using `rawPath`.
@@ -87,12 +133,14 @@ public struct StagingMover: Sendable {
 
     /// Remaps verified extracted items from `<rawStagingRoot>/<rawPath>` into `<remappedRoot>/<decodedPath>`
     /// (handling GBK/Shift-JIS/Big5 re-decoded paths and `0x5C` trail-byte artifacts), cleans up empty leftover
-    /// directories in `rawStagingRoot`, and re-verifies `remappedRoot` with `verifyStagingTree`.
+    /// directories in `rawStagingRoot`, and re-verifies `remappedRoot` with `verifyAndSanitizeStagingTree`.
+    @discardableResult
     public func remapVerifiedStagingTree(
         from rawStagingRoot: URL,
         to remappedRoot: URL,
-        entries: [ArchiveEntry]
-    ) throws {
+        entries: [ArchiveEntry],
+        onUnsafeSymlink: UnsafeSymlinkAction = .reject
+    ) throws -> [String] {
         let fm = FileManager.default
         if !fm.fileExists(atPath: remappedRoot.path) {
             try fm.createDirectory(at: remappedRoot, withIntermediateDirectories: true)
@@ -136,7 +184,7 @@ public struct StagingMover: Sendable {
         pruneEmptyDirectories(under: rawStagingRoot)
 
         // 4. Re-verify the remapped tree with lstat/readlink before anything reaches user destination
-        try verifyStagingTree(at: remappedRoot)
+        return try verifyAndSanitizeStagingTree(at: remappedRoot, onUnsafeSymlink: onUnsafeSymlink)
     }
 
     private func pruneEmptyDirectories(under directory: URL) {
@@ -156,10 +204,15 @@ public struct StagingMover: Sendable {
         }
     }
 
-    private func walkAndVerify(directory: URL, root: URL, relativePrefix: String) throws {
+    private func walkAndInspect(
+        directory: URL,
+        root: URL,
+        relativePrefix: String,
+        unsafeSymlinks: inout [(url: URL, relativePath: String, reason: String)]
+    ) throws {
         let entries: [String]
         do {
-            entries = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            entries = try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted()
         } catch {
             throw ArchiveError.ioError("读取暂存目录失败：\(error.localizedDescription)")
         }
@@ -176,19 +229,26 @@ public struct StagingMover: Sendable {
             let fileType = st.st_mode & S_IFMT
             if fileType == S_IFLNK {
                 let target = try readSymlinkTarget(at: itemURL.path)
-                try verifyResolvedSymlink(
+                if let failureReason = try validateSymlinkChain(
                     relativePath: relPath,
                     symlinkURL: itemURL,
                     target: target,
                     root: root
-                )
+                ) {
+                    unsafeSymlinks.append((url: itemURL, relativePath: relPath, reason: failureReason))
+                }
             } else if fileType == S_IFDIR {
-                try walkAndVerify(directory: itemURL, root: root, relativePrefix: relPath)
+                try walkAndInspect(
+                    directory: itemURL,
+                    root: root,
+                    relativePrefix: relPath,
+                    unsafeSymlinks: &unsafeSymlinks
+                )
             } else if fileType == S_IFREG {
                 // Regular file inside staging is safe
                 continue
             } else {
-                // Disallow special device files / FIFOs from archives
+                // Disallow special device files / FIFOs from archives unconditionally
                 throw ArchiveError.unsafePath(path: relPath, reason: "禁止解压特殊设备或管道文件")
             }
         }
@@ -204,29 +264,120 @@ public struct StagingMover: Sendable {
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    private func verifyResolvedSymlink(
+    /// Validates a symlink both lexically and via deterministic component-by-component chained resolution
+    /// (following intermediate symlinks up to 40 hops, even when the final target does not exist).
+    /// Returns `nil` if safe (strictly within `root`), or a human-readable Chinese reason if unsafe.
+    private func validateSymlinkChain(
         relativePath: String,
         symlinkURL: URL,
         target: String,
         root: URL
-    ) throws {
-        if target.hasPrefix("/") {
-            throw ArchiveError.unsafePath(path: relativePath, reason: "暂存区符号链接指向绝对路径「\(target)」")
+    ) throws -> String? {
+        if target.isEmpty {
+            return "符号链接目标为空"
+        }
+        if target.contains("\0") {
+            return "符号链接目标包含非法空字节"
+        }
+        if target.hasPrefix("/") || target.hasPrefix("\\") {
+            return "符号链接指向绝对路径「\(target)」"
+        }
+        if target.count >= 2 {
+            let chars = Array(target)
+            if chars[0].isASCII && chars[0].isLetter && chars[1] == ":" {
+                return "符号链接指向含盘符路径「\(target)」"
+            }
         }
 
-        // Resolve lexically from symlink's parent and ensure it stays inside `root`.
-        let parentURL = symlinkURL.deletingLastPathComponent()
-        let resolvedLexical = parentURL.appendingPathComponent(target).standardizedFileURL
+        let parentComponents = relativePath
+            .split(separator: "/", omittingEmptySubsequences: true)
+            .dropLast()
+            .map(String.init)
+
+        // 1. Pure lexical resolution from symlink's parent directory
+        var lexicalStack = parentComponents
+        for part in target.split(separator: "/", omittingEmptySubsequences: true) {
+            if part == "." {
+                continue
+            } else if part == ".." {
+                if lexicalStack.isEmpty {
+                    return "符号链接「\(target)」指向解压根目录之外"
+                }
+                lexicalStack.removeLast()
+            } else {
+                lexicalStack.append(String(part))
+            }
+        }
+
+        // 2. Component-by-component chained symlink resolution inside `root`
+        // Allows legitimate macOS framework chains (e.g. `MoleCore -> Versions/Current/MoleCore`, `Current -> A`)
+        // while catching chained escapes (e.g. `a -> b/file` where `b -> ../../etc`) and cycles.
+        var currentStack = parentComponents
+        var pending = target.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        var hops = 0
+        let maxHops = 40
+
+        while !pending.isEmpty {
+            let comp = pending.removeFirst()
+            if comp.isEmpty || comp == "." {
+                continue
+            }
+            if comp == ".." {
+                if currentStack.isEmpty {
+                    return "符号链接「\(target)」经链式解析越出解压根目录"
+                }
+                currentStack.removeLast()
+                continue
+            }
+
+            currentStack.append(comp)
+            let candidateURL = currentStack.reduce(root) { $0.appendingPathComponent($1) }
+            var st = stat()
+            if Darwin.lstat(candidateURL.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
+                hops += 1
+                if hops > maxHops {
+                    return "符号链接「\(target)」存在循环引用或链式层级过深"
+                }
+                let nextTarget = try readSymlinkTarget(at: candidateURL.path)
+                if nextTarget.isEmpty || nextTarget.contains("\0") || nextTarget.hasPrefix("/") || nextTarget.hasPrefix("\\") {
+                    return "符号链接「\(target)」经链式指向绝对或非法目标「\(nextTarget)」"
+                }
+                // Resolve `nextTarget` relative to the intermediate symlink's parent directory
+                currentStack.removeLast()
+                let nextParts = nextTarget.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+                pending.insert(contentsOf: nextParts, at: 0)
+            }
+        }
+
+        // 3. Defense-in-depth check via OS `resolvingSymlinksInPath`
         let rootPath = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        if resolvedLexical.path != root.path && !resolvedLexical.path.hasPrefix(rootPath) {
-            throw ArchiveError.unsafePath(path: relativePath, reason: "暂存区符号链接「\(target)」指向解压根目录之外")
-        }
-
-        // Also check realpath if target already exists inside staging
         let realResolved = symlinkURL.resolvingSymlinksInPath().standardizedFileURL
         if realResolved.path != root.path && !realResolved.path.hasPrefix(rootPath) {
-            throw ArchiveError.unsafePath(path: relativePath, reason: "暂存区符号链接实际解析目标越出解压根目录")
+            return "符号链接实际解析目标越出解压根目录"
         }
+
+        return nil
+    }
+
+    private func unlinkSymlinkInPotentiallyReadOnlyParent(at symlinkURL: URL, relativePath: String) throws {
+        if Darwin.unlink(symlinkURL.path) == 0 {
+            return
+        }
+        let parentURL = symlinkURL.deletingLastPathComponent()
+        var parentStat = stat()
+        if Darwin.lstat(parentURL.path, &parentStat) == 0,
+           (parentStat.st_mode & S_IFMT) == S_IFDIR {
+            let originalMode = parentStat.st_mode & 0o7777
+            let writableMode = originalMode | 0o700
+            if writableMode != originalMode {
+                _ = Darwin.chmod(parentURL.path, writableMode)
+                defer { _ = Darwin.chmod(parentURL.path, originalMode) }
+                if Darwin.unlink(symlinkURL.path) == 0 {
+                    return
+                }
+            }
+        }
+        throw ArchiveError.unsafePath(path: relativePath, reason: "无法移除不安全的符号链接")
     }
 
     /// Move verified items from `stagingRoot` into `destinationRoot`, respecting `overwritePolicy`

@@ -188,8 +188,9 @@ extension SevenZipEngine {
     }
 
     /// Fallback for multi-password ZIP archives where different entries use different passwords.
-    /// Extracts each file entry into a shared private staging tree trying known working passwords first,
-    /// then moves the verified staging tree into destination so smart root-folder and collision naming apply uniformly.
+    /// Extracts each file entry into a shared same-volume work directory inside `request.destinationURL`
+    /// trying known working passwords first, then runs the unified 4-branch finalization so smart root-folder,
+    /// collision naming, symlink verification, and quarantine apply uniformly with zero `/var/folders` copies.
     private func extractMultiPasswordPerEntry(
         request: ExtractRequest,
         initialPasswords: [String],
@@ -217,124 +218,164 @@ extension SevenZipEngine {
         let fileTargets = targets.filter { !$0.isDirectory }
         let dirTargets = targets.filter { $0.isDirectory }
 
-        let combinedStaging = try PrivateTempDirectory(prefix: "multipw")
-        defer { combinedStaging.cleanup() }
+        let archiveStem = ArchiveStemExtractor.stem(for: entryURL)
+        let quarantineSources = volumeSet.volumeURLs.isEmpty ? [entryURL] : volumeSet.volumeURLs
+        let sourceQuarantineData = QuarantinePropagator.readQuarantine(fromAnyOf: quarantineSources)
+        let hasUnknownLinkTargets = targets.contains { entry in
+            (entry.isSymbolicLink && entry.symbolicLinkTarget == nil)
+                || (entry.isHardLink && entry.hardLinkTarget == nil)
+        }
+
+        let workDir: ExtractWorkDirectory
+        if request.stagingMode == .sameVolumeHidden || hasUnknownLinkTargets {
+            workDir = try ExtractWorkDirectory.createHiddenSameVolume(
+                in: request.destinationURL,
+                prefix: "multipw",
+                stem: archiveStem
+            )
+        } else {
+            workDir = try ExtractWorkDirectory.createVisible(
+                in: request.destinationURL,
+                stem: archiveStem,
+                collisionNaming: request.collisionNaming
+            )
+        }
+        if let sourceQuarantineData {
+            _ = QuarantinePropagator.writeQuarantine(sourceQuarantineData, toSingleItemAt: workDir.currentURL)
+        }
+        request.onWorkDirectoryCreated?(workDir.currentURL)
+
+        var isSafetyFailure = false
+        defer {
+            workDir.cleanup(
+                allowIncompleteFallback: !isSafetyFailure && !workDir.isHiddenStaging,
+                quarantineSources: quarantineSources
+            )
+        }
 
         var knownPasswords = initialPasswords
         var allWarnings: [String] = []
         var lastUsedPassword: String? = knownPasswords.last
 
-        // Materialize empty directories inside private staging first
-        let fm = FileManager.default
-        for dir in dirTargets {
-            let dirURL = combinedStaging.url.appendingPathComponent(dir.path)
-            try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
-        }
-
-        for (index, entry) in fileTargets.enumerated() {
-            try Task.checkCancellation()
-            let baseFraction = Double(index) / Double(max(1, fileTargets.count))
-            progress?(ArchiveJobProgress(fractionCompleted: baseFraction, currentPath: entry.path, statusText: nil))
-
-            var succeeded = false
-            // First try each known password (never repeating the same failed password for this entry)
-            var triedForThisEntry: Set<String> = []
-            for candidate in knownPasswords {
-                triedForThisEntry.insert(candidate)
-                do {
-                    let res = try await extract(
-                        request: request.with(
-                            password: candidate,
-                            listing: listing,
-                            selectedEntryPaths: [entry.path],
-                            destinationURL: combinedStaging.url,
-                            overwritePolicy: .overwriteAll,
-                            rootFolderPolicy: .never
-                        ),
-                        conflictHandler: nil,
-                        progress: nil
-                    )
-                    allWarnings.append(contentsOf: res.warnings)
-                    lastUsedPassword = candidate
-                    succeeded = true
-                    break
-                } catch ArchiveError.wrongPassword, ArchiveError.passwordRequired {
-                    continue
-                }
+        do {
+            // Materialize explicit empty directories inside the same-volume work directory first
+            let fm = FileManager.default
+            for dir in dirTargets {
+                let dirURL = workDir.currentURL.appendingPathComponent(dir.path)
+                try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
             }
 
-            // If no known password worked for this entry, prompt user specifically for this entry
-            var retryCount = 0
-            while !succeeded {
+            for (index, entry) in fileTargets.enumerated() {
                 try Task.checkCancellation()
-                let ctx = PasswordPromptContext(
-                    archiveURL: request.archiveURL,
-                    entryPath: entry.path,
-                    isRetry: retryCount > 0 || !triedForThisEntry.isEmpty,
-                    message: retryCount > 0
-                        ? "密码错误（条目：\(entry.path)），请重试。"
-                        : "条目「\(entry.path)」使用了不同的密码，请输入密码。"
-                )
-                guard let entered = await passwordProvider(ctx) else {
-                    throw ArchiveError.cancelled
-                }
-                retryCount += 1
+                let baseFraction = Double(index) / Double(max(1, fileTargets.count))
+                progress?(ArchiveJobProgress(fractionCompleted: baseFraction, currentPath: entry.path, statusText: nil))
 
-                do {
-                    let res = try await extract(
-                        request: request.with(
-                            password: entered,
+                var succeeded = false
+                // First try each known password (never repeating the same failed password for this entry)
+                var triedForThisEntry: Set<String> = []
+                for candidate in knownPasswords {
+                    triedForThisEntry.insert(candidate)
+                    do {
+                        let perEntryRequest = ExtractRequest(
+                            archiveURL: request.archiveURL,
                             listing: listing,
                             selectedEntryPaths: [entry.path],
-                            destinationURL: combinedStaging.url,
+                            destinationURL: workDir.currentURL,
                             overwritePolicy: .overwriteAll,
-                            rootFolderPolicy: .never
-                        ),
-                        conflictHandler: nil,
-                        progress: nil
-                    )
-                    allWarnings.append(contentsOf: res.warnings)
-                    if !knownPasswords.contains(entered) {
-                        knownPasswords.append(entered)
+                            rootFolderPolicy: .never,
+                            collisionNaming: request.collisionNaming,
+                            password: candidate,
+                            stagingMode: .sameVolumeHidden,
+                            onWorkDirectoryCreated: nil
+                        )
+                        let res = try await extract(
+                            request: perEntryRequest,
+                            conflictHandler: nil,
+                            progress: nil
+                        )
+                        allWarnings.append(contentsOf: res.warnings)
+                        lastUsedPassword = candidate
+                        succeeded = true
+                        break
+                    } catch ArchiveError.wrongPassword, ArchiveError.passwordRequired {
+                        continue
                     }
-                    lastUsedPassword = entered
-                    succeeded = true
-                } catch ArchiveError.wrongPassword, ArchiveError.passwordRequired {
-                    continue
+                }
+
+                // If no known password worked for this entry, prompt user specifically for this entry
+                var retryCount = 0
+                while !succeeded {
+                    try Task.checkCancellation()
+                    let ctx = PasswordPromptContext(
+                        archiveURL: request.archiveURL,
+                        entryPath: entry.path,
+                        isRetry: retryCount > 0 || !triedForThisEntry.isEmpty,
+                        message: retryCount > 0
+                            ? "密码错误（条目：\(entry.path)），请重试。"
+                            : "条目「\(entry.path)」使用了不同的密码，请输入密码。"
+                    )
+                    guard let entered = await passwordProvider(ctx) else {
+                        throw ArchiveError.cancelled
+                    }
+                    retryCount += 1
+
+                    do {
+                        let perEntryRequest = ExtractRequest(
+                            archiveURL: request.archiveURL,
+                            listing: listing,
+                            selectedEntryPaths: [entry.path],
+                            destinationURL: workDir.currentURL,
+                            overwritePolicy: .overwriteAll,
+                            rootFolderPolicy: .never,
+                            collisionNaming: request.collisionNaming,
+                            password: entered,
+                            stagingMode: .sameVolumeHidden,
+                            onWorkDirectoryCreated: nil
+                        )
+                        let res = try await extract(
+                            request: perEntryRequest,
+                            conflictHandler: nil,
+                            progress: nil
+                        )
+                        allWarnings.append(contentsOf: res.warnings)
+                        if !knownPasswords.contains(entered) {
+                            knownPasswords.append(entered)
+                        }
+                        lastUsedPassword = entered
+                        succeeded = true
+                    } catch ArchiveError.wrongPassword, ArchiveError.passwordRequired {
+                        continue
+                    }
                 }
             }
+
+            let mover = StagingMover()
+            let verifyWarnings = try mover.verifyAndSanitizeStagingTree(
+                at: workDir.currentURL,
+                onUnsafeSymlink: .removeAndWarn
+            )
+            allWarnings.append(contentsOf: verifyWarnings)
+
+            let finalResult = try await finalizeWorkDirectory(
+                workDir: workDir,
+                request: request,
+                archiveStem: archiveStem,
+                quarantineSources: quarantineSources,
+                mover: mover,
+                initialWarnings: allWarnings,
+                conflictHandler: conflictHandler,
+                progress: progress
+            )
+
+            return AuthenticatedExtractOutcome(
+                result: finalResult,
+                lastSuccessfulPassword: lastUsedPassword
+            )
+        } catch let err as ArchiveError {
+            if case .unsafePath = err {
+                isSafetyFailure = true
+            }
+            throw err
         }
-
-        let mover = StagingMover()
-        try mover.verifyStagingTree(at: combinedStaging.url)
-        let archiveStem = ArchiveStemExtractor.stem(for: entryURL)
-        let moveOutcome = try await mover.moveVerifiedTreeWithOutcome(
-            from: combinedStaging.url,
-            to: request.destinationURL,
-            overwritePolicy: request.overwritePolicy,
-            rootFolderPolicy: request.rootFolderPolicy,
-            archiveStem: archiveStem,
-            isSelectedExtraction: request.selectedEntryPaths != nil,
-            collisionNaming: request.collisionNaming,
-            conflictHandler: conflictHandler
-        )
-
-        let quarantineSources = volumeSet.volumeURLs.isEmpty ? [entryURL] : volumeSet.volumeURLs
-        QuarantinePropagator.propagateIfPresent(
-            from: quarantineSources,
-            to: moveOutcome.landedTopLevelURLs
-        )
-
-        progress?(ArchiveJobProgress(fractionCompleted: 1.0, currentPath: nil, statusText: "解压完成"))
-        return AuthenticatedExtractOutcome(
-            result: ExtractResult(
-                destinationURL: request.destinationURL,
-                extractedItemCount: moveOutcome.movedItemCount,
-                skippedItemCount: moveOutcome.skippedItemCount,
-                extractedRootURLs: moveOutcome.landedTopLevelURLs,
-                warnings: allWarnings
-            ),
-            lastSuccessfulPassword: lastUsedPassword
-        )
     }
 }

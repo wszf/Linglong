@@ -231,4 +231,50 @@ struct QuickExtractPolicyTests {
         queue.enqueue([url3], optionKeyHeld: true)
         #expect(dispatched == [ExternalOpenBatch(urls: [url3], optionKeyHeld: true)])
     }
+
+    @Test("QuickExtractDestinationPolicy always targets archive parent directory, ignoring default preference and lastUsedDirectory")
+    func quickExtractDestinationPolicyIgnoresBrowserSettings() {
+        let archiveDir = URL(fileURLWithPath: "/Users/test/Projects/MyFolder", isDirectory: true)
+        let archiveURL = archiveDir.appendingPathComponent("bundle.zip")
+        let lastUsedDir = URL(fileURLWithPath: "/Users/test/SomeOtherPlace", isDirectory: true)
+        let downloadsDir = URL(fileURLWithPath: "/Users/test/Downloads", isDirectory: true)
+
+        // Even when userDefaultPreference is .lastUsedDirectory or .askEveryTime and lastUsedDir is writable,
+        // Quick Extract MUST resolve to archiveDir.
+        for pref in ExtractDestinationPreference.allCases {
+            let resolved = QuickExtractDestinationPolicy.resolveDestination(
+                archiveURL: archiveURL,
+                userDefaultPreference: pref,
+                lastUsedDirectoryURL: lastUsedDir,
+                downloadsDirectoryURL: downloadsDir,
+                isWritableDirectory: { _ in true }
+            )
+            #expect(resolved.url == archiveDir)
+            #expect(!resolved.requiresUserPrompt)
+            #expect(!resolved.didFallbackFromUnwritableSource)
+        }
+
+        // When archiveDir is unwritable, fall back ONLY to Downloads (NEVER to stale lastUsedDir)
+        let fallback = QuickExtractDestinationPolicy.resolveDestination(
+            archiveURL: archiveURL,
+            userDefaultPreference: .lastUsedDirectory,
+            lastUsedDirectoryURL: lastUsedDir,
+            downloadsDirectoryURL: downloadsDir,
+            isWritableDirectory: { $0 == lastUsedDir || $0 == downloadsDir }
+        )
+        #expect(fallback.url == downloadsDir)
+        #expect(fallback.didFallbackFromUnwritableSource)
+        #expect(!fallback.requiresUserPrompt)
+
+        // When both archiveDir and Downloads are unwritable, require user prompt (still ignore lastUsedDir)
+        let bothUnwritable = QuickExtractDestinationPolicy.resolveDestination(
+            archiveURL: archiveURL,
+            userDefaultPreference: .lastUsedDirectory,
+            lastUsedDirectoryURL: lastUsedDir,
+            downloadsDirectoryURL: downloadsDir,
+            isWritableDirectory: { $0 == lastUsedDir }
+        )
+        #expect(bothUnwritable.didFallbackFromUnwritableSource)
+        #expect(bothUnwritable.requiresUserPrompt)
+    }
 }
