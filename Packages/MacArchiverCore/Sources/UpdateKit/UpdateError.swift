@@ -27,7 +27,7 @@ public enum UpdateError: Error, LocalizedError, Sendable, Equatable {
         case .rateLimited:
             return "GitHub API 请求过于频繁，请稍后再试。"
         case .notFound:
-            return "暂未找到可下载的正式发布版本。"
+            return "无法访问更新源（仓库不可访问或无 Release）。"
         case .badResponse(let code):
             return "更新服务返回了异常状态码（HTTP \(code)）。"
         case .invalidRelease:

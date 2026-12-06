@@ -368,7 +368,7 @@ struct UpdateView: View {
         VStack(alignment: .leading, spacing: 16) {
             headerRow(
                 title: "检查或安装更新失败",
-                subtitle: error.localizedDescription,
+                subtitle: error.errorDescription ?? error.localizedDescription,
                 badgeKind: .failure,
                 badgeColor: palette.dangerText
             )

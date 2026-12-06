@@ -165,12 +165,17 @@ struct UpdateClientAndURLPolicyTests {
         let notMod = try await client.fetchLatestRelease(etag: "\"abc123\"")
         #expect(notMod == .notModified)
 
-        // 404 Not Found
+        // 404 Not Found (covers both inaccessible/private repo and no latest release)
         MockURLProtocol.install { request in
             (HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!, Data())
         }
-        await #expect(throws: UpdateError.notFound) {
+        do {
             _ = try await client.fetchLatestRelease()
+            Issue.record("Expected UpdateError.notFound for HTTP 404")
+        } catch let error as UpdateError {
+            #expect(error == .notFound)
+            #expect(error.errorDescription == "无法访问更新源（仓库不可访问或无 Release）。")
+            #expect(error.localizedDescription == "无法访问更新源（仓库不可访问或无 Release）。")
         }
 
         // 403 Rate Limited (x-ratelimit-remaining: 0)
@@ -336,5 +341,15 @@ struct UpdateClientAndURLPolicyTests {
         } catch is CancellationError {
             // Expected
         }
+    }
+
+    @Test("UpdateError.notFound description covers inaccessible repository and missing release")
+    func notFoundErrorDescription() {
+        let error = UpdateError.notFound
+        let expected = "无法访问更新源（仓库不可访问或无 Release）。"
+        #expect(error.errorDescription == expected)
+        #expect(error.localizedDescription == expected)
+        #expect(expected.contains("仓库不可访问"))
+        #expect(expected.contains("无 Release"))
     }
 }
