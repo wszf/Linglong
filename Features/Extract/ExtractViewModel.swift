@@ -178,6 +178,11 @@ final class ExtractViewModel {
                     onPasswordUpdated?(usedPassword)
                 }
 
+                var noticeParts: [String] = []
+                if !outcome.result.warnings.isEmpty {
+                    noticeParts.append(contentsOf: outcome.result.warnings)
+                }
+
                 // D5: Safe post-extraction trash via FileManager.trashItem only (never removeItem)
                 if shouldTrash {
                     let trashOutcome = ArchiveTrasher().trashIfEligible(
@@ -188,10 +193,14 @@ final class ExtractViewModel {
                         isNestedTemporaryArchive: isNestedTemporaryArchive
                     )
                     if let warning = trashOutcome.nonFatalWarning {
-                        self.lastNotice = warning
+                        noticeParts.append(warning)
                     } else if let skipped = trashOutcome.skippedReason {
-                        self.lastNotice = skipped
+                        noticeParts.append(skipped)
                     }
+                }
+
+                if !noticeParts.isEmpty {
+                    self.lastNotice = noticeParts.joined(separator: "\n")
                 }
 
                 if shouldReveal {

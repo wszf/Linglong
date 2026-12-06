@@ -36,7 +36,8 @@ final class QuickExtractController {
     private var activeEngine: SevenZipEngine?
     private var isRunning = false
     private var isCancellingQueue = false
-    private var isPresentingErrorAlert = false
+    private var isPresentingModalAlert = false
+    private var unwritableDirectoryDecisions: [String: UnwritableDestinationDecision] = [:]
 
     private var activeTask: Task<Void, Never>?
     private var completionTask: Task<Void, Never>?
@@ -82,7 +83,7 @@ final class QuickExtractController {
     }
 
     var isActive: Bool {
-        isRunning || completionTask != nil || isPresentingErrorAlert || !pendingQueue.isEmpty
+        isRunning || completionTask != nil || isPresentingModalAlert || !pendingQueue.isEmpty
     }
 
     /// Filters out non-file URLs and directories so folders dragged to the Dock icon are never passed to `7zz`.
@@ -144,8 +145,8 @@ final class QuickExtractController {
             return true
         }
 
-        if isPresentingErrorAlert {
-            // Re-entrant open arrived while modal error alert is displayed; the post-alert
+        if isPresentingModalAlert {
+            // Re-entrant open arrived while modal alert is displayed; the post-alert
             // finalizer will pick up pendingQueue immediately after the alert dismisses.
             return true
         }
@@ -180,7 +181,7 @@ final class QuickExtractController {
     }
 
     private func startProcessingLoopIfNeeded() {
-        guard !isRunning, !isPresentingErrorAlert, !pendingQueue.isEmpty, let engine = activeEngine else {
+        guard !isRunning, !isPresentingModalAlert, !pendingQueue.isEmpty, let engine = activeEngine else {
             return
         }
 
@@ -194,6 +195,7 @@ final class QuickExtractController {
             runStartedAt = Date()
             currentItemNumberInRun = 0
             totalEnqueuedInRun = pendingQueue.count
+            unwritableDirectoryDecisions.removeAll()
         }
 
         if let first = pendingQueue.first {
@@ -229,11 +231,7 @@ final class QuickExtractController {
 
             Self.logger.info("Quick-extracting \(displayName, privacy: .public) (\(self.currentItemNumberInRun, privacy: .public)/\(self.totalEnqueuedInRun, privacy: .public))")
 
-            let options = BatchExtractOptions(
-                destinationMode: .currentFolder,
-                rootFolderPolicy: .whenMultipleTopLevel,
-                overwritePolicy: .autoRename,
-                collisionNaming: .spaceIndex,
+            let options = BatchExtractOptions.quickExtract(
                 fallbackEncoding: settings.defaultFallbackEncoding,
                 moveToTrashOnSuccess: settings.moveArchiveToTrashAfterExtract
             )
@@ -260,6 +258,10 @@ final class QuickExtractController {
                         self.hudModel.fallbackNoticeText = "原目录不可写，已改至「下载」"
                     }
                 },
+                unwritableDestinationHandler: { [weak self] context in
+                    guard let self else { return .cancel }
+                    return await self.resolveUnwritableDestinationOnMainActor(context: context, jobToken: jobToken)
+                },
                 onProgress: { [weak self] progress in
                     Task { @MainActor [weak self] in
                         self?.applyProgressUpdate(progress, jobToken: jobToken)
@@ -272,6 +274,10 @@ final class QuickExtractController {
 
             if outcome.succeeded {
                 Self.logger.info("Quick extract succeeded for \(displayName, privacy: .public)")
+                if !outcome.warnings.isEmpty {
+                    let joinedWarnings = outcome.warnings.joined(separator: "; ")
+                    Self.logger.warning("Quick extract completed with warnings for \(displayName, privacy: .public): \(joinedWarnings, privacy: .public)")
+                }
             } else if outcome.wasCancelled {
                 Self.logger.info("Quick extract cancelled for \(displayName, privacy: .public)")
             } else {
@@ -319,6 +325,83 @@ final class QuickExtractController {
         }
 
         return await passwordPrompt.requestPassword(context: context)
+    }
+
+    private func resolveUnwritableDestinationOnMainActor(
+        context: UnwritableDestinationContext,
+        jobToken: UInt64
+    ) async -> UnwritableDestinationDecision {
+        guard isRunning, !isCancellingQueue, activeJobToken == jobToken else {
+            return .cancel
+        }
+
+        let dirKey = context.sourceDirectoryURL.standardizedFileURL.path
+        if let cached = unwritableDirectoryDecisions[dirKey] {
+            return cached
+        }
+
+        isPresentingModalAlert = true
+        defer { isPresentingModalAlert = false }
+
+        NSApp.activate(ignoringOtherApps: true)
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "原目录不可写"
+
+        let folderName = context.sourceDirectoryURL.lastPathComponent
+        let archiveName = context.archiveURL.lastPathComponent
+
+        let decision: UnwritableDestinationDecision
+        if context.isDownloadsWritable {
+            alert.informativeText = "无法在「\(folderName)」中写入“\(archiveName)”的解压内容。你可以改到「下载」文件夹，或另选可写位置。"
+            alert.addButton(withTitle: "解压到「下载」")
+            alert.addButton(withTitle: "选择位置…")
+            alert.addButton(withTitle: "取消")
+
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                decision = .useDownloads
+            case .alertSecondButtonReturn:
+                if let chosen = chooseTemporaryQuickExtractDirectory(startingAt: context.fallbackDownloadsURL) {
+                    decision = .chooseDirectory(chosen)
+                } else {
+                    decision = .cancel
+                }
+            default:
+                decision = .cancel
+            }
+        } else {
+            alert.informativeText = "「\(folderName)」及「下载」文件夹均不可写，请为“\(archiveName)”选择其他可写位置。"
+            alert.addButton(withTitle: "选择位置…")
+            alert.addButton(withTitle: "取消")
+
+            if alert.runModal() == .alertFirstButtonReturn,
+               let chosen = chooseTemporaryQuickExtractDirectory(startingAt: nil) {
+                decision = .chooseDirectory(chosen)
+            } else {
+                decision = .cancel
+            }
+        }
+
+        if decision != .cancel {
+            unwritableDirectoryDecisions[dirKey] = decision
+        }
+        return decision
+    }
+
+    /// Presents a one-off directory picker for unwritable quick-extract fallback without persisting
+    /// into `Linglong.lastExtractDestinationPath` (so browser window preferences stay isolated).
+    private func chooseTemporaryQuickExtractDirectory(startingAt initialURL: URL?) -> URL? {
+        let panel = NSOpenPanel()
+        panel.title = "选择解压目标位置"
+        panel.prompt = "解压到这里"
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = initialURL
+        return panel.runModal() == .OK ? panel.url : nil
     }
 
     private func applyProgressUpdate(_ progress: ArchiveJobProgress, jobToken: UInt64) {
@@ -405,16 +488,24 @@ final class QuickExtractController {
         totalEnqueuedInRun = 0
         currentItemNumberInRun = 0
         isCancellingQueue = false
+        unwritableDirectoryDecisions.removeAll()
 
         let failedOutcomes = outcomes.filter { !$0.succeeded && !$0.wasCancelled }
+        let warningOutcomes = outcomes.filter { $0.succeeded && !$0.warnings.isEmpty }
         let extractedRootURLs = outcomes
             .filter(\.succeeded)
             .flatMap(\.extractedRootURLs)
 
         if !failedOutcomes.isEmpty {
-            isPresentingErrorAlert = true
+            isPresentingModalAlert = true
             presentErrorSummaryAlert(failedOutcomes: failedOutcomes)
-            isPresentingErrorAlert = false
+            isPresentingModalAlert = false
+        }
+
+        if !warningOutcomes.isEmpty {
+            isPresentingModalAlert = true
+            presentWarningSummaryAlert(warningOutcomes: warningOutcomes)
+            isPresentingModalAlert = false
         }
 
         if !wasQueueCancelled, settings.revealInFinderWhenDone, !extractedRootURLs.isEmpty {
@@ -453,6 +544,37 @@ final class QuickExtractController {
                 return "\(name)：\(reason)"
             }
             if failedOutcomes.count > maxListed {
+                lines.append("…")
+            }
+            alert.informativeText = lines.joined(separator: "\n")
+        }
+
+        alert.runModal()
+    }
+
+    private func presentWarningSummaryAlert(warningOutcomes: [BatchExtractItemOutcome]) {
+        guard !warningOutcomes.isEmpty else { return }
+
+        NSApp.activate(ignoringOtherApps: true)
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "好")
+
+        if warningOutcomes.count == 1, let only = warningOutcomes.first {
+            let name = only.archiveURL.lastPathComponent
+            alert.messageText = "“\(name)”已解压（含安全提示）"
+            alert.informativeText = only.warnings.prefix(5).joined(separator: "\n")
+                + (only.warnings.count > 5 ? "\n…" : "")
+        } else {
+            alert.messageText = "\(warningOutcomes.count) 个压缩包已解压（含安全提示）"
+            var lines: [String] = []
+            for outcome in warningOutcomes.prefix(5) {
+                let name = outcome.archiveURL.lastPathComponent
+                let summary = outcome.warnings.first ?? ""
+                lines.append("\(name)：\(summary)")
+            }
+            if warningOutcomes.count > 5 {
                 lines.append("…")
             }
             alert.informativeText = lines.joined(separator: "\n")
