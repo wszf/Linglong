@@ -360,4 +360,32 @@ struct InfoPlistVerificationTests {
             #expect(!content.contains(forbiddenLSCall), "Test file must never call \(forbiddenLSCall): \(fileURL.lastPathComponent)")
         }
     }
+
+    @Test("AboutView reads CFBundleShortVersionString and CFBundleVersion dynamically, stays selectable, and keeps AppKit presentation")
+    func verifyAboutViewVersionAndPresentation() throws {
+        let aboutURL = TestFixtures.projectRoot.appendingPathComponent("App/AboutView.swift")
+        let source = try String(contentsOf: aboutURL, encoding: .utf8)
+
+        #expect(source.contains("CFBundleShortVersionString"))
+        #expect(source.contains("CFBundleVersion"))
+        #expect(source.contains("bundle: Bundle = .main"))
+        #expect(source.contains("版本 \\(version)（build \\(build)）"))
+        #expect(source.contains(".textSelection(.enabled)"))
+        #expect(source.contains("final class AboutWindowController"))
+        #expect(source.contains("panel.isRestorable = false"))
+
+        let windowScenePattern = #/\bWindow\s*\(/#
+        #expect(source.firstMatch(of: windowScenePattern) == nil, "AboutView must not declare a SwiftUI Window scene")
+
+        let builtPlistURL = TestFixtures.projectRoot
+            .appendingPathComponent("build/DerivedData/Build/Products/Debug/Linglong.app/Contents/Info.plist")
+        if FileManager.default.fileExists(atPath: builtPlistURL.path) {
+            let built = try loadPlist(at: builtPlistURL)
+            let shortVersion = try #require(built["CFBundleShortVersionString"] as? String)
+            let bundleVersion = try #require(built["CFBundleVersion"] as? String)
+            #expect(!shortVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            #expect(!bundleVersion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            #expect(!source.contains(shortVersion), "AboutView must not hardcode CFBundleShortVersionString")
+        }
+    }
 }

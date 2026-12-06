@@ -38,15 +38,47 @@ final class AboutWindowController {
 }
 
 struct AboutView: View {
+    let version: String
+    let build: String
     private let licenseText: String
 
-    init() {
-        if let url = Bundle.main.url(forResource: "7zip-License", withExtension: "txt"),
-           let text = try? String(contentsOf: url, encoding: .utf8) {
+    init(
+        version: String? = nil,
+        build: String? = nil,
+        licenseText: String? = nil,
+        bundle: Bundle = .main
+    ) {
+        self.version = Self.normalizedValue(version)
+            ?? Self.bundleInfoString(forKey: "CFBundleShortVersionString", in: bundle)
+            ?? "未知"
+        self.build = Self.normalizedValue(build)
+            ?? Self.bundleInfoString(forKey: "CFBundleVersion", in: bundle)
+            ?? "未知"
+
+        if let licenseText {
+            self.licenseText = licenseText
+        } else if let url = bundle.url(forResource: "7zip-License", withExtension: "txt"),
+                  let text = try? String(contentsOf: url, encoding: .utf8) {
             self.licenseText = text
         } else {
             self.licenseText = "未能在应用包中找到 7zip-License.txt。"
         }
+    }
+
+    var versionDisplayText: String {
+        "版本 \(version)（build \(build)）"
+    }
+
+    private static func normalizedValue(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private static func bundleInfoString(forKey key: String, in bundle: Bundle) -> String? {
+        normalizedValue(bundle.infoDictionary?[key] as? String)
     }
 
     var body: some View {
@@ -61,6 +93,11 @@ struct AboutView: View {
                     Text("Linglong")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                    Text(versionDisplayText)
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                     Text("原生 macOS 压缩包管理器（arm64）")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
